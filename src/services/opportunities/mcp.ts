@@ -1,0 +1,305 @@
+/**
+ * Model Context Protocol (MCP) service for SF Technical Opportunity Desk.
+ * Supports Antigravity MCP, Claude Custom Connectors, and any JSON-RPC 2.0 Streamable HTTP MCP client.
+ *
+ * Security & boundaries:
+ *  - Keys are stored only as SHA-256 hashes in `settings` (`mcp.api_key_hash`), scoped by workspace.
+ *  - Every tool runs with `{ kind: "system", process: "mcp" }` actor, so core/permissions.ts blocks
+ *    any bid submission or human-only outreach action.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { settings } from "@/db/schema";
+import type { Ctx } from "../context";
+import { logHistory } from "../history";
+import { addChecklistItem, getChecklist } from "./checklist";
+import { addNote, getItem, listNotes, listSaved, searchResults, toNormalized } from "./items";
+import { getProfile } from "./profile";
+import { runSearch } from "./search";
+
+const KEY_SETTING = "mcp.api_key_hash";
+
+export function hashMcpToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+export async function getMcpKeyStatus(ctx: Ctx): Promise<{ configured: boolean; updatedAt: string | null }> {
+  const [row] = await ctx.db
+    .select({ updatedAt: settings.updatedAt })
+    .from(settings)
+    .where(and(eq(settings.workspaceId, ctx.workspaceId), eq(settings.key, KEY_SETTING)))
+    .limit(1);
+  return { configured: !!row, updatedAt: row?.updatedAt ?? null };
+}
+
+/** Generates a new MCP token, stores its SHA-256 hash, and returns the plaintext token once. */
+export async function rotateMcpKey(ctx: Ctx): Promise<string> {
+  const token = `sf_mcp_${randomBytes(24).toString("hex")}`;
+  const hash = hashMcpToken(token);
+  const now = new Date().toISOString();
+  await ctx.db
+    .insert(settings)
+    .values({ workspaceId: ctx.workspaceId, key: KEY_SETTING, value: { hash }, updatedAt: now })
+    .onConflictDoUpdate({
+      target: [settings.workspaceId, settings.key],
+      set: { value: { hash }, updatedAt: now },
+    });
+  await logHistory(ctx, { entityType: "setting", entityId: KEY_SETTING, event: "rotated", reason: "MCP connector key rotated" });
+  return token;
+}
+
+export async function disableMcpKey(ctx: Ctx): Promise<void> {
+  await ctx.db.delete(settings).where(and(eq(settings.workspaceId, ctx.workspaceId), eq(settings.key, KEY_SETTING)));
+  await logHistory(ctx, { entityType: "setting", entityId: KEY_SETTING, event: "disabled", reason: "MCP connector disabled" });
+}
+
+/** Resolves a bearer/URL token to a workspace Ctx with a system:mcp actor. */
+export async function resolveMcpWorkspace(db: Db, token: string): Promise<Ctx | null> {
+  const clean = token.trim();
+  if (!clean) return null;
+  const targetHash = hashMcpToken(clean);
+  const rows = await db.select().from(settings).where(eq(settings.key, KEY_SETTING));
+  for (const r of rows) {
+    const val = r.value as { hash?: string } | null;
+    if (val?.hash && val.hash === targetHash) {
+      return { db, workspaceId: r.workspaceId, actor: { kind: "system", process: "mcp" } };
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- MCP JSON-RPC 2.0
+
+export interface JsonRpcRequest {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+const TOOLS = [
+  {
+    name: "sf_search_tenders",
+    description:
+      "Search SF Technical tenders (demo or live UK Find a Tender). Returns ranked tenders with fit scores, coverage %, and conflict/gap flags.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        keywords: { type: "string", description: "Comma-separated keywords, e.g. 'drainage, civil engineering'" },
+        geography: { type: "string", description: "Target region or country, e.g. 'United Kingdom'" },
+        mode: { type: "string", enum: ["demo", "live"], description: "Data mode: demo (default) or live" },
+      },
+    },
+  },
+  {
+    name: "sf_list_saved_tenders",
+    description: "List saved tenders and their current tracking statuses in the workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", description: "Optional status filter (saved, reviewing, preparing, submitted, dismissed)" },
+      },
+    },
+  },
+  {
+    name: "sf_get_tender_detail",
+    description:
+      "Get full evidence-backed fields, source conflicts, notes, and requirements checklist for a specific tender item ID.",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: {
+        id: { type: "string", description: "The tender item UUID" },
+      },
+    },
+  },
+  {
+    name: "sf_add_checklist_item",
+    description: "Add a requirement to a tender's requirements checklist.",
+    inputSchema: {
+      type: "object",
+      required: ["itemId", "text"],
+      properties: {
+        itemId: { type: "string", description: "The tender item UUID" },
+        text: { type: "string", description: "Requirement description (max 500 chars)" },
+      },
+    },
+  },
+  {
+    name: "sf_add_tender_note",
+    description: "Add a private estimator note to a tender.",
+    inputSchema: {
+      type: "object",
+      required: ["itemId", "note"],
+      properties: {
+        itemId: { type: "string", description: "The tender item UUID" },
+        note: { type: "string", description: "Note text (max 5000 chars)" },
+      },
+    },
+  },
+  {
+    name: "sf_get_company_profile",
+    description: "Read the SF Technical company profile (services, categories, regions, certifications, contract range).",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+];
+
+function toolResult(data: unknown) {
+  return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+}
+
+function toolError(msg: string) {
+  return { content: [{ type: "text", text: msg }], isError: true };
+}
+
+export async function handleMcpJsonRpc(ctx: Ctx, req: JsonRpcRequest): Promise<JsonRpcResponse | null> {
+  const id = req.id ?? null;
+
+  if (req.method === "notifications/initialized") {
+    return null;
+  }
+
+  if (req.method === "ping") {
+    return { jsonrpc: "2.0", id, result: {} };
+  }
+
+  if (req.method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: "2024-11-05",
+        capabilities: { tools: {} },
+        serverInfo: { name: "sf-technical-opportunity-desk", version: "0.1.0" },
+      },
+    };
+  }
+
+  if (req.method === "tools/list") {
+    return { jsonrpc: "2.0", id, result: { tools: TOOLS } };
+  }
+
+  if (req.method === "tools/call") {
+    const params = req.params ?? {};
+    const name = typeof params.name === "string" ? params.name : "";
+    const args = (typeof params.arguments === "object" && params.arguments ? params.arguments : {}) as Record<string, unknown>;
+
+    try {
+      switch (name) {
+        case "sf_search_tenders": {
+          const mode = args.mode === "live" ? "live" : "demo";
+          const out = await runSearch(ctx, "tenders", {
+            mode,
+            keywords: typeof args.keywords === "string" ? args.keywords : undefined,
+            geography: typeof args.geography === "string" ? args.geography : undefined,
+          });
+          const res = await searchResults(ctx, out.searchId);
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult({
+              searchId: out.searchId,
+              mode,
+              count: res?.rows.length ?? 0,
+              results: (res?.rows ?? []).slice(0, 20).map((r) => ({
+                id: r.item.id,
+                title: r.item.title,
+                buyer: r.item.subtitle,
+                score: r.match.score,
+                coverage: r.match.coverage,
+                reasons: r.match.reasons,
+                flags: r.match.flags,
+              })),
+            }),
+          };
+        }
+        case "sf_list_saved_tenders": {
+          const rows = await listSaved(ctx, {
+            module: "tenders",
+            status: typeof args.status === "string" ? args.status : undefined,
+          });
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(
+              rows.map((r) => ({
+                id: r.id,
+                title: r.title,
+                buyer: r.subtitle,
+                status: r.status,
+                savedAt: r.savedAt,
+              })),
+            ),
+          };
+        }
+        case "sf_get_tender_detail": {
+          const itemId = typeof args.id === "string" ? args.id : "";
+          const row = await getItem(ctx, itemId);
+          const [notes, checklist] = await Promise.all([listNotes(ctx, itemId), getChecklist(ctx, itemId)]);
+          const norm = toNormalized(row);
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult({
+              id: row.id,
+              title: norm.title,
+              buyer: norm.subtitle,
+              mode: norm.mode,
+              status: row.status,
+              sourceUrl: norm.sourceUrl,
+              fields: norm.fields,
+              checklist,
+              notes: notes.map((n) => ({ id: n.id, body: n.body, actor: n.actor, createdAt: n.createdAt })),
+            }),
+          };
+        }
+        case "sf_add_checklist_item": {
+          const itemId = typeof args.itemId === "string" ? args.itemId : "";
+          const text = typeof args.text === "string" ? args.text : "";
+          await getItem(ctx, itemId);
+          const added = await addChecklistItem(ctx, itemId, text);
+          return { jsonrpc: "2.0", id, result: toolResult(added) };
+        }
+        case "sf_add_tender_note": {
+          const itemId = typeof args.itemId === "string" ? args.itemId : "";
+          const note = typeof args.note === "string" ? args.note : "";
+          const added = await addNote(ctx, itemId, note);
+          return { jsonrpc: "2.0", id, result: toolResult(added) };
+        }
+        case "sf_get_company_profile": {
+          const profile = await getProfile(ctx);
+          return { jsonrpc: "2.0", id, result: toolResult(profile) };
+        }
+        default:
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32601, message: `Unknown tool: ${name}` },
+          };
+      }
+    } catch (e) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: toolError(e instanceof Error ? e.message : "Tool execution failed"),
+      };
+    }
+  }
+
+  return {
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32601, message: `Method not found: ${req.method}` },
+  };
+}

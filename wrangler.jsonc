@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sf-technical-desk",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-09-01",
+  // global_fetch_strictly_public: outbound fetch() can never reach private or internal addresses.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "BRAND": "sf-technical",
+    "OPP_LIVE_FIND_A_TENDER": "on"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sf-technical-desk",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  // Keep variables set in the dashboard (e.g. BRAND) when deploying. Secrets are always kept.
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}
