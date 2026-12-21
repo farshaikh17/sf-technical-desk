@@ -17,7 +17,7 @@
     {
       "binding": "DB",
       "database_name": "sf-technical-desk",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "ae85af6f-9cec-4c0e-892b-5ec487eef7d2",
       "migrations_dir": "drizzle"
     }
   ],
