@@ -77,8 +77,8 @@ p { margin: .4rem 0; }
 .shell { display: flex; flex-direction: column; min-height: 100vh; }
 .topnav { display: flex; gap: .25rem; align-items: center; flex-wrap: wrap; padding: .5rem 16px; background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
 .topnav .brand { font-weight: 700; color: var(--text); margin-right: .75rem; font-size: 1.05rem; }
-.topnav a:not(.brand) { color: var(--muted); padding: .35rem .65rem; border-radius: var(--radius-sm); }
-.topnav a:not(.brand):hover { color: var(--text); background: var(--surface-2); text-decoration: none; }
+.topnav a:not(.brand):not(.button) { color: var(--muted); padding: .35rem .65rem; border-radius: var(--radius-sm); }
+.topnav a:not(.brand):not(.button):hover { color: var(--text); background: var(--surface-2); text-decoration: none; }
 .topnav a.on { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .topnav .spacer { flex: 1; }
 main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 1.5rem 16px 5rem; }

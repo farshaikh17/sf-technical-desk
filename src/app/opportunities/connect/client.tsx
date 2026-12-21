@@ -1,14 +1,18 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { disableMcpKeyAction, rotateMcpKeyAction } from "./actions";
 
 export function McpKeyControls({ configured, updatedAt }: { configured: boolean; updatedAt: string | null }) {
   const [rotState, rotAction, rotPending] = useActionState(rotateMcpKeyAction, {});
   const [disState, disAction, disPending] = useActionState(disableMcpKeyAction, {});
+  const [origin, setOrigin] = useState("https://sf-technical-desk.farshaikh17.workers.dev");
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
 
   const token = rotState?.token;
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://sf-technical-desk.your-subdomain.workers.dev";
   const displayToken = token ?? "<YOUR_MCP_KEY>";
 
   const antigravitySnippet = JSON.stringify(
