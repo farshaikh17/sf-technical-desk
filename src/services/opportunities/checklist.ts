@@ -1,9 +1,8 @@
 /**
- * Requirements checklist for a saved tender item.
- * A checklist is stored as a JSON array in a dedicated settings key scoped to the workspace
- * and the item. Each entry has an id, text, done flag, and created timestamp.
- *
- * Evidence: checklist items are user_input; they never affect evidence-backed fields.
+ * Evidence-backed requirements checklist for a tender item.
+ * Stored as a JSON array in a dedicated workspace-scoped settings key (`opp_checklist:<itemId>`).
+ * Supports both simple done toggles and structured status (pending / met / missing / na) plus
+ * an optional evidence reference (certificate ID, document ref, or verbatim note).
  */
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -12,16 +11,32 @@ import { settings } from "@/db/schema";
 import type { Ctx } from "../context";
 import { logHistory } from "../history";
 
+export type ChecklistStatus = "pending" | "met" | "missing" | "na";
+
+export const CHECKLIST_STATUSES: { id: ChecklistStatus; label: string; tone: "neutral" | "ok" | "bad" | "warn" }[] = [
+  { id: "pending", label: "Pending check", tone: "warn" },
+  { id: "met", label: "Met", tone: "ok" },
+  { id: "missing", label: "Missing / gap", tone: "bad" },
+  { id: "na", label: "Not applicable", tone: "neutral" },
+];
+
 export interface ChecklistItem {
   id: string;
   text: string;
   done: boolean;
+  status?: ChecklistStatus;
+  evidence?: string;
   createdAt: string;
   doneAt?: string;
 }
 
 function settingsKey(itemId: string) {
   return `opp_checklist:${itemId}`;
+}
+
+export function effectiveStatus(item: ChecklistItem): ChecklistStatus {
+  if (item.status && CHECKLIST_STATUSES.some((s) => s.id === item.status)) return item.status;
+  return item.done ? "met" : "pending";
 }
 
 export async function getChecklist(ctx: Ctx, itemId: string): Promise<ChecklistItem[]> {
@@ -35,18 +50,35 @@ export async function getChecklist(ctx: Ctx, itemId: string): Promise<ChecklistI
 }
 
 async function saveChecklist(ctx: Ctx, itemId: string, items: ChecklistItem[]) {
+  const now = new Date().toISOString();
   await ctx.db
     .insert(settings)
-    .values({ workspaceId: ctx.workspaceId, key: settingsKey(itemId), value: items })
-    .onConflictDoUpdate({ target: [settings.workspaceId, settings.key], set: { value: items } });
+    .values({ workspaceId: ctx.workspaceId, key: settingsKey(itemId), value: items, updatedAt: now })
+    .onConflictDoUpdate({ target: [settings.workspaceId, settings.key], set: { value: items, updatedAt: now } });
 }
 
-export async function addChecklistItem(ctx: Ctx, itemId: string, text: string): Promise<ChecklistItem> {
+export async function addChecklistItem(
+  ctx: Ctx,
+  itemId: string,
+  text: string,
+  opts: { status?: ChecklistStatus; evidence?: string } = {},
+): Promise<ChecklistItem> {
   assertCan(ctx.actor, "record.write");
   const t = text.trim().slice(0, 500);
   if (!t) throw new Error("A checklist item cannot be empty.");
+  const status: ChecklistStatus = opts.status && CHECKLIST_STATUSES.some((s) => s.id === opts.status) ? opts.status : "pending";
+  const done = status === "met" || status === "na";
+  const now = new Date().toISOString();
   const items = await getChecklist(ctx, itemId);
-  const item: ChecklistItem = { id: randomUUID(), text: t, done: false, createdAt: new Date().toISOString() };
+  const item: ChecklistItem = {
+    id: randomUUID(),
+    text: t,
+    done,
+    status,
+    ...(opts.evidence?.trim() ? { evidence: opts.evidence.trim().slice(0, 500) } : {}),
+    createdAt: now,
+    ...(done ? { doneAt: now } : {}),
+  };
   items.push(item);
   await saveChecklist(ctx, itemId, items);
   await logHistory(ctx, { entityType: "opportunity", entityId: itemId, event: "checklist_item_added", reason: t });
@@ -54,12 +86,36 @@ export async function addChecklistItem(ctx: Ctx, itemId: string, text: string): 
 }
 
 export async function toggleChecklistItem(ctx: Ctx, itemId: string, checkId: string, done: boolean): Promise<void> {
+  await updateChecklistItem(ctx, itemId, checkId, { status: done ? "met" : "pending" });
+}
+
+export async function updateChecklistItem(
+  ctx: Ctx,
+  itemId: string,
+  checkId: string,
+  patch: { status?: ChecklistStatus; evidence?: string },
+): Promise<void> {
   assertCan(ctx.actor, "record.write");
   const items = await getChecklist(ctx, itemId);
   const idx = items.findIndex((i) => i.id === checkId);
   if (idx === -1) throw new Error("Checklist item not found.");
-  items[idx] = { ...items[idx], done, ...(done ? { doneAt: new Date().toISOString() } : { doneAt: undefined }) };
+  const nextStatus = patch.status && CHECKLIST_STATUSES.some((s) => s.id === patch.status) ? patch.status : effectiveStatus(items[idx]);
+  const done = nextStatus === "met" || nextStatus === "na";
+  items[idx] = {
+    ...items[idx],
+    status: nextStatus,
+    done,
+    ...(patch.evidence !== undefined ? { evidence: patch.evidence.trim().slice(0, 500) } : {}),
+    ...(done ? { doneAt: items[idx].doneAt ?? new Date().toISOString() } : { doneAt: undefined }),
+  };
   await saveChecklist(ctx, itemId, items);
+  await logHistory(ctx, {
+    entityType: "opportunity",
+    entityId: itemId,
+    event: "checklist_item_updated",
+    newStatus: nextStatus,
+    reason: items[idx].text,
+  });
 }
 
 export async function deleteChecklistItem(ctx: Ctx, itemId: string, checkId: string): Promise<void> {
@@ -80,7 +136,7 @@ export async function importFromFields(ctx: Ctx, itemId: string, texts: string[]
   const newItems: ChecklistItem[] = texts
     .map((t) => t.trim())
     .filter((t) => t && !existingTexts.has(t.toLowerCase()))
-    .map((text) => ({ id: randomUUID(), text, done: false, createdAt: now }));
+    .map((text) => ({ id: randomUUID(), text, done: false, status: "pending" as const, createdAt: now }));
   if (!newItems.length) return 0;
   await saveChecklist(ctx, itemId, [...existing, ...newItems]);
   await logHistory(ctx, {

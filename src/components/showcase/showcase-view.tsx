@@ -148,8 +148,8 @@ export async function ShowcaseView({ signedIn }: { signedIn: boolean }) {
           <div className="tile hold">
             <div className="t">2. Evidence &amp; Conflict Engine</div>
             <div className="d">
-              Keeps verbatim issuer quotes, dates, and URLs. Never guesses missing budgets (`Unknown`
-              stays `Unknown`) and flags source disagreements.
+              Keeps verbatim issuer quotes, dates, and URLs. Never guesses missing budgets (<em>Unknown</em>{" "}
+              stays <em>Unknown</em>) and flags source disagreements.
             </div>
           </div>
           <div className="tile ready">
@@ -224,6 +224,37 @@ export async function ShowcaseView({ signedIn }: { signedIn: boolean }) {
         </div>
       </section>
 
+      {/* ── End-to-End Bid Workspace Preview ── */}
+      <section>
+        <h2 style={{ marginTop: 0 }}>Inside Every Tender: Full Bid Preparation Workflow</h2>
+        <div className="tiles">
+          <div className="tile checking">
+            <div className="t">Requirements Checklist</div>
+            <div className="d">
+              Mark every eligibility clause <strong>Met / Missing / Pending / N/A</strong> with certificate IDs and evidence notes.
+            </div>
+          </div>
+          <div className="tile hold">
+            <div className="t">Tender Pack Documents</div>
+            <div className="d">
+              Register ITTs, drawings, BOQs, and addenda with revision tracking and 1-click import from the notice.
+            </div>
+          </div>
+          <div className="tile ready">
+            <div className="t">BOQ &amp; Deterministic Costing</div>
+            <div className="d">
+              Line-item quantities, CSV import/export, prelims, risk contingency, overheads, and markup — flagging unpriced items loudly.
+            </div>
+          </div>
+          <div className="tile review">
+            <div className="t">Supplier Quotations</div>
+            <div className="d">
+              Compare subcontractor quotes in the same currency, highlight the lowest valid bid, and apply winning rates straight to your BOQ.
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* ── Checklist & MCP Preview ── */}
       <section className="grid cols-2">
         <div className="card">
@@ -255,13 +286,16 @@ export async function ShowcaseView({ signedIn }: { signedIn: boolean }) {
               <code>sf_search_tenders</code> — Search demo or live UK notices with filters
             </li>
             <li>
-              <code>sf_get_tender_detail</code> — Inspect evidence provenance, conflicts &amp; checklist
+              <code>sf_create_manual_tender</code> — Log offline emails/PDFs into the workspace
             </li>
             <li>
-              <code>sf_add_checklist_item</code> — Append extracted requirements to a tender
+              <code>sf_get_tender_detail</code> — Inspect evidence, conflicts, checklist, docs &amp; BOQ
             </li>
             <li>
-              <code>sf_add_tender_note</code> — Log estimator notes with actor audit trail
+              <code>sf_get_boq_costing</code> — Read deterministic costing rollups &amp; unpriced warnings
+            </li>
+            <li>
+              <code>sf_add_checklist_item</code> &amp; <code>sf_add_tender_note</code> — Update bid readiness safely
             </li>
           </ul>
           <p className="small" style={{ marginTop: ".75rem" }}>

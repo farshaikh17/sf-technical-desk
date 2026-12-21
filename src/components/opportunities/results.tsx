@@ -172,7 +172,7 @@ export function ResultCard({ module, def, row, searchId, back }: { module: Modul
       <div style={{ minWidth: 0 }}>
         <div className="row" style={{ gap: ".35rem", marginBottom: ".25rem" }}>
           {row.rank !== undefined && <span className="muted small">#{row.rank}</span>}
-          <ModeChip mode={item.mode} />
+          <ModeChip mode={item.mode} provider={item.provider} />
           <StatusChip module={module} status={item.status} />
         </div>
         <h3>

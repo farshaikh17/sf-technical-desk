@@ -102,8 +102,12 @@ export async function createManualTender(ctx: Ctx, input: ManualTenderInput): Pr
       : unknown("Not stated"),
   };
 
-  const links: Link[] = input.sourceUrl.trim()
-    ? [{ label: "Original notice", url: input.sourceUrl.trim(), kind: "notice" }]
+  const rawUrl = input.sourceUrl.trim();
+  if (rawUrl && !/^https?:\/\//i.test(rawUrl)) {
+    throw new Error("Source URL must start with http:// or https://");
+  }
+  const links: Link[] = rawUrl
+    ? [{ label: "Original notice", url: rawUrl, kind: "notice" }]
     : [];
 
   const title = input.title.trim() || "Untitled tender";
@@ -113,7 +117,7 @@ export async function createManualTender(ctx: Ctx, input: ManualTenderInput): Pr
 
   // Upsert: if the same workspace has an item with this key, update it instead of inserting.
   const existing = await ctx.db
-    .select({ id: oppItems.id })
+    .select({ id: oppItems.id, savedAt: oppItems.savedAt, status: oppItems.status })
     .from(oppItems)
     .where(and(eq(oppItems.workspaceId, ctx.workspaceId), eq(oppItems.dedupKey, dedupKey)))
     .limit(1);
@@ -121,7 +125,16 @@ export async function createManualTender(ctx: Ctx, input: ManualTenderInput): Pr
   if (existing[0]) {
     await ctx.db
       .update(oppItems)
-      .set({ title, subtitle: input.buyer.trim() || null, sourceUrl: input.sourceUrl.trim() || null, fields, links, updatedAt: now })
+      .set({
+        title,
+        subtitle: input.buyer.trim() || null,
+        sourceUrl: rawUrl || null,
+        fields,
+        links,
+        savedAt: existing[0].savedAt ?? now,
+        status: existing[0].status ?? "reviewing",
+        updatedAt: now,
+      })
       .where(and(eq(oppItems.workspaceId, ctx.workspaceId), eq(oppItems.id, existing[0].id)));
     await logHistory(ctx, { entityType: "opportunity", entityId: existing[0].id, event: "manual_updated", reason: title });
     return existing[0].id;
@@ -132,16 +145,18 @@ export async function createManualTender(ctx: Ctx, input: ManualTenderInput): Pr
     id,
     workspaceId: ctx.workspaceId,
     module: "tenders",
-    mode: "demo", // manual items use demo mode (user_input) — never mixed with live
+    mode: "live", // real user-entered tender (labelled "Manual entry" via provider === "manual-intake")
     dedupKey,
     provider: "manual-intake",
     title,
     subtitle: input.buyer.trim() || null,
-    sourceUrl: input.sourceUrl.trim() || null,
+    sourceUrl: rawUrl || null,
     retrievedAt: now,
     publishedAt: null,
     fields,
     links,
+    savedAt: now,
+    status: "reviewing",
   });
   await logHistory(ctx, { entityType: "opportunity", entityId: id, event: "manual_created", reason: title });
   return id;

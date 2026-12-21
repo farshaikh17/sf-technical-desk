@@ -16,8 +16,9 @@ export async function manualIntakeAction(_prev: unknown, f: FormData) {
   const title = str(f, "title");
   if (!title) return { error: "Title is required." };
 
+  let id: string;
   try {
-    const id = await createManualTender(ctx, {
+    id = await createManualTender(ctx, {
       title,
       buyer: str(f, "buyer"),
       reference: str(f, "reference"),
@@ -33,10 +34,9 @@ export async function manualIntakeAction(_prev: unknown, f: FormData) {
       submissionMethod: str(f, "submissionMethod"),
     });
     revalidatePath("/opportunities", "layout");
-    redirect(`/opportunities/tenders/${id}?ok=Tender+added`);
   } catch (e) {
-    if (e instanceof Error && e.message.includes("NEXT_REDIRECT")) throw e;
     const msg = e instanceof Error ? e.message : "Something went wrong — please try again.";
     return { error: msg };
   }
+  redirect(`/opportunities/tenders/${id}?ok=Tender+added+and+saved+to+your+workspace`);
 }

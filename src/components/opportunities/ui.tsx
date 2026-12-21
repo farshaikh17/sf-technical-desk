@@ -20,9 +20,10 @@ export function LogoMark({ brand }: { brand: Brand }) {
   );
 }
 
-/** "Demo data" / "Live data" chip. Shown on every result, detail page and export link. */
-export function ModeChip({ mode }: { mode: DataMode }) {
+/** "Demo data" / "Live data" / "Manual entry" chip. Shown on every result, detail page and export link. */
+export function ModeChip({ mode, provider }: { mode: DataMode; provider?: string }) {
   const { t } = copyFor();
+  if (provider === "manual-intake") return <span className="op-chip info">✎ Manual entry</span>;
   return <span className={`op-chip ${mode}`}>{mode === "demo" ? `◆ ${t("demo.badge")}` : `● ${t("live.badge")}`}</span>;
 }
 

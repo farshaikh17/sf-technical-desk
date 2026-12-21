@@ -12,7 +12,11 @@ import { runSearch, SearchInputError } from "@/services/opportunities/search";
 import { UsageLimitError } from "@/services/opportunities/usage";
 import { getCtx } from "@/services/request";
 import { ZodError } from "zod";
-import { addChecklistItem, deleteChecklistItem, importFromFields, toggleChecklistItem } from "@/services/opportunities/checklist";
+import { addChecklistItem, deleteChecklistItem, importFromFields, toggleChecklistItem, updateChecklistItem, type ChecklistStatus } from "@/services/opportunities/checklist";
+import { addDocument, deleteDocument, importDocumentsFromFields, updateDocumentStatus, type DocumentCategory, type DocumentStatus } from "@/services/opportunities/documents";
+import { addBoqItem, deleteBoqItem, getBoq, importBoqCsv, loadSampleEngineeringBoq, saveCostingSettings, updateBoqItemRate } from "@/services/opportunities/boq";
+import { addQuote, deleteQuote, getQuotes, updateQuoteStatus, type QuoteStatus } from "@/services/opportunities/quotes";
+import { getItem } from "@/services/opportunities/items";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
@@ -29,9 +33,9 @@ function friendly(e: unknown): string {
   if (e instanceof SearchInputError || e instanceof UsageLimitError) return e.message;
   if (e instanceof NotFoundError) return "That item isn't in your workspace (it may have been removed). Refresh and try again.";
   if (e instanceof PermissionError) return "That action isn't allowed for this account.";
-  if (e instanceof ZodError) return `Please check the form: ${e.issues[0]?.path.join(".")} â€” ${e.issues[0]?.message}`;
+  if (e instanceof ZodError) return `Please check the form: ${e.issues[0]?.path.join(".")} — ${e.issues[0]?.message}`;
   const msg = e instanceof Error ? e.message : String(e);
-  return /^[A-Z].{3,240}$/.test(msg) ? msg : "Something went wrong. Nothing was lost â€” please try again.";
+  return /^[A-Z].{3,240}$/.test(msg) ? msg : "Something went wrong. Nothing was lost — please try again.";
 }
 
 async function act(back: string, fn: () => Promise<string | void>) {
@@ -67,7 +71,7 @@ export async function searchAction(module: string, f: FormData) {
 export async function saveAction(id: string, f: FormData) {
   await act(safeNext(f.get("back")), async () => {
     const r = await saveItem(await getCtx(), id, str(f, "status") || undefined);
-    return `Saved â€œ${r.title.slice(0, 80)}â€`;
+    return `Saved “${r.title.slice(0, 80)}”`;
   });
 }
 
@@ -98,7 +102,7 @@ export async function createListAction(module: string, f: FormData) {
     const list = await createList(ctx, moduleFrom(module), str(f, "name"));
     const itemId = str(f, "itemId");
     if (itemId) await addToList(ctx, list.id, itemId);
-    return itemId ? `Added to new list â€œ${list.name}â€` : `List â€œ${list.name}â€ created`;
+    return itemId ? `Added to new list “${list.name}”` : `List “${list.name}” created`;
   });
 }
 
@@ -119,14 +123,14 @@ export async function removeFromListAction(f: FormData) {
 export async function profileAction(f: FormData) {
   await act("/opportunities/profile", async () => {
     await saveProfile(await getCtx(), toRaw(f));
-    return "Company profile saved â€” new searches use it for matching";
+    return "Company profile saved — new searches use it for matching";
   });
 }
 
 export async function aiSummaryAction(id: string, f: FormData) {
   await act(safeNext(f.get("back")), async () => {
     await requestAiSummary(await getCtx(), id);
-    return "AI summary added (labelled as AI â€” check it against the published text)";
+    return "AI summary added (labelled as AI — check it against the published text)";
   });
 }
 
@@ -157,8 +161,235 @@ export async function checklistDeleteAction(itemId: string, checkId: string, f: 
 export async function checklistImportAction(itemId: string, f: FormData) {
   await act(safeNext(f.get("back")), async () => {
     const ctx = await getCtx();
+    await getItem(ctx, itemId);
     const rawTexts = f.getAll("texts").flatMap((t) => (typeof t === "string" ? t.split("\n") : []));
     const n = await importFromFields(ctx, itemId, rawTexts);
     return n ? `${n} requirement${n === 1 ? "" : "s"} imported from tender fields` : "All requirements already on the checklist";
+  });
+}
+
+export async function checklistUpdateAction(itemId: string, checkId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    const status = str(f, "status") as ChecklistStatus;
+    const evidence = str(f, "evidence");
+    await updateChecklistItem(ctx, itemId, checkId, { status, evidence });
+    return "Requirement updated";
+  });
+}
+
+// ---------------------------------------------------------------- documents (SF Technical)
+
+export async function documentAddAction(itemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await addDocument(ctx, itemId, {
+      name: str(f, "name"),
+      category: (str(f, "category") || undefined) as DocumentCategory | undefined,
+      status: (str(f, "status") || undefined) as DocumentStatus | undefined,
+      version: str(f, "version"),
+      sourceRef: str(f, "sourceRef"),
+      notes: str(f, "notes"),
+    });
+    return "Document added to tender pack";
+  });
+}
+
+export async function documentStatusAction(itemId: string, docId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await updateDocumentStatus(ctx, itemId, docId, str(f, "status") as DocumentStatus, f.has("notes") ? str(f, "notes") : undefined);
+    return "Document status updated";
+  });
+}
+
+export async function documentDeleteAction(itemId: string, docId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await deleteDocument(ctx, itemId, docId);
+    return "Document removed";
+  });
+}
+
+export async function documentImportAction(itemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    const reqDocs = f.getAll("requiredDocs").map(String).filter(Boolean).map((name) => ({ name, initialStatus: "needed" as const }));
+    const attachments = f.getAll("attachments").map(String).filter(Boolean).map((name) => ({ name, initialStatus: "received" as const }));
+    const n = await importDocumentsFromFields(ctx, itemId, [...attachments, ...reqDocs]);
+    return n ? `${n} document${n === 1 ? "" : "s"} imported from tender notice` : "All notice documents are already tracked";
+  });
+}
+
+// ---------------------------------------------------------------- BOQ & costing (SF Technical)
+
+const optFloat = (f: FormData, k: string): number | null => {
+  const s = str(f, k).trim().replace(/[£€$,\s]/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n)) throw new Error(`Invalid number for ${k}`);
+  return n;
+};
+
+export async function boqAddAction(itemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    const qty = optFloat(f, "quantity");
+    if (qty === null) throw new Error("Quantity is required.");
+    await addBoqItem(ctx, itemId, {
+      section: str(f, "section"),
+      itemRef: str(f, "itemRef"),
+      description: str(f, "description"),
+      unit: str(f, "unit"),
+      quantity: qty,
+      targetRate: optFloat(f, "targetRate"),
+      currency: str(f, "currency"),
+      notes: str(f, "notes"),
+    });
+    return "BOQ line added";
+  });
+}
+
+export async function boqRateAction(itemId: string, boqItemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await updateBoqItemRate(ctx, itemId, boqItemId, optFloat(f, "targetRate"));
+    return "BOQ rate updated";
+  });
+}
+
+export async function boqDeleteAction(itemId: string, boqItemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await deleteBoqItem(ctx, itemId, boqItemId);
+    return "BOQ line removed";
+  });
+}
+
+export async function boqImportCsvAction(itemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    const csv = str(f, "csv");
+    const out = await importBoqCsv(ctx, itemId, csv);
+    if (!out.added && out.errors.length) throw new Error(out.errors[0]);
+    return out.errors.length
+      ? `Imported ${out.added} BOQ line${out.added === 1 ? "" : "s"} (${out.errors.length} skipped: ${out.errors[0]})`
+      : `Imported ${out.added} BOQ line${out.added === 1 ? "" : "s"}`;
+  });
+}
+
+export async function boqLoadSampleAction(itemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    const n = await loadSampleEngineeringBoq(ctx, itemId);
+    return `Loaded ${n} sample BOQ template lines (replace with actual tender quantities)`;
+  });
+}
+
+export async function costingSettingsAction(itemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await saveCostingSettings(ctx, itemId, {
+      currency: str(f, "currency"),
+      preliminariesPct: optFloat(f, "preliminariesPct") ?? undefined,
+      contingencyPct: optFloat(f, "contingencyPct") ?? undefined,
+      overheadPct: optFloat(f, "overheadPct") ?? undefined,
+      profitMarkupPct: optFloat(f, "profitMarkupPct") ?? undefined,
+      taxPct: optFloat(f, "taxPct") ?? undefined,
+      notes: str(f, "notes"),
+    });
+    return "Costing percentages updated";
+  });
+}
+
+// ---------------------------------------------------------------- supplier quotes (SF Technical)
+
+export async function quoteAddAction(itemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await addQuote(ctx, itemId, {
+      supplierName: str(f, "supplierName"),
+      packageTrade: str(f, "packageTrade"),
+      boqItemId: str(f, "boqItemId") || null,
+      reference: str(f, "reference"),
+      currency: str(f, "currency"),
+      unitRate: optFloat(f, "unitRate"),
+      totalAmount: optFloat(f, "totalAmount"),
+      validUntil: str(f, "validUntil") || null,
+      status: (str(f, "status") || "received") as QuoteStatus,
+      evidenceNote: str(f, "evidenceNote"),
+    });
+    return "Supplier quotation recorded";
+  });
+}
+
+export async function quoteStatusAction(itemId: string, quoteId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await updateQuoteStatus(ctx, itemId, quoteId, str(f, "status") as QuoteStatus);
+    return "Quote status updated";
+  });
+}
+
+export async function quoteDeleteAction(itemId: string, quoteId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await deleteQuote(ctx, itemId, quoteId);
+    return "Quote removed";
+  });
+}
+
+export async function quoteApplyToBoqAction(itemId: string, quoteId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    const [quotes, boq] = await Promise.all([getQuotes(ctx, itemId), getBoq(ctx, itemId)]);
+    const quote = quotes.find((q) => q.id === quoteId);
+    if (!quote) throw new Error("Quote not found.");
+    if (!quote.boqItemId) throw new Error("Link this quote to a BOQ line item before applying its rate.");
+    const boqItem = boq.items.find((b) => b.id === quote.boqItemId);
+    if (!boqItem) throw new Error("Linked BOQ line item no longer exists.");
+    if (quote.currency.toUpperCase() !== boqItem.currency.toUpperCase()) {
+      throw new Error(`Currency mismatch (${quote.currency} vs ${boqItem.currency}) — no currency conversion is performed.`);
+    }
+    const rate = quote.unitRate ?? (quote.totalAmount !== null && boqItem.quantity > 0 ? quote.totalAmount / boqItem.quantity : null);
+    if (rate === null) throw new Error("This quote has no unit rate or total amount to apply.");
+    await updateBoqItemRate(ctx, itemId, boqItem.id, rate, { quoteId: quote.id, supplierName: quote.supplierName });
+    await updateQuoteStatus(ctx, itemId, quote.id, "selected");
+    return `Applied ${quote.supplierName}'s rate (${quote.currency} ${rate.toFixed(2)}) to ${boqItem.itemRef}`;
+  });
+}
+
+// ---------------------------------------------------------------- sample company profile (SF Technical)
+
+export async function loadSampleProfileAction() {
+  await act("/opportunities/profile", async () => {
+    await saveProfile(await getCtx(), {
+      companyName: "SF Technical Ltd (Sample — edit with your real details)",
+      description: "Multi-disciplinary civil engineering, structural inspection, drainage, groundworks and M&E contracting.",
+      services: "Civil engineering, Structural engineering, Drainage, Road works, M&E maintenance, Groundworks, Bridges",
+      categories: "Civil engineering, Structural engineering, Drainage, Refurbishment, Water infrastructure",
+      regions: "United Kingdom, Granfield, Northvale, Castleford, Thornton, Millbrook",
+      certifications: "ISO 9001, ISO 14001, CHAS, Constructionline Gold",
+      minContractValue: "40000",
+      maxContractValue: "4000000",
+      currency: "GBP",
+      minPrepDays: "14",
+    });
+    return "Loaded editable SF Technical sample profile — review and replace with your real details";
   });
 }

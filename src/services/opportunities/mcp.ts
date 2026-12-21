@@ -13,9 +13,13 @@ import type { Db } from "@/db/client";
 import { settings } from "@/db/schema";
 import type { Ctx } from "../context";
 import { logHistory } from "../history";
+import { getBoq } from "./boq";
 import { addChecklistItem, getChecklist } from "./checklist";
+import { getDocuments } from "./documents";
 import { addNote, getItem, listNotes, listSaved, searchResults, toNormalized } from "./items";
+import { createManualTender } from "./manual";
 import { getProfile } from "./profile";
+import { getQuotes } from "./quotes";
 import { runSearch } from "./search";
 
 const KEY_SETTING = "mcp.api_key_hash";
@@ -153,6 +157,51 @@ const TOOLS = [
       properties: {},
     },
   },
+  {
+    name: "sf_create_manual_tender",
+    description: "Log an offline tender (from email, PDF, or portal) into the workspace as user_input evidence, auto-saved as 'reviewing'.",
+    inputSchema: {
+      type: "object",
+      required: ["title"],
+      properties: {
+        title: { type: "string" },
+        buyer: { type: "string" },
+        reference: { type: "string" },
+        sourceUrl: { type: "string" },
+        geography: { type: "string" },
+        summary: { type: "string" },
+        categories: { type: "string" },
+        opportunityType: { type: "string" },
+        deadline: { type: "string" },
+        budget: { type: "string" },
+        eligibility: { type: "string", description: "Newline-separated eligibility criteria" },
+        requiredDocuments: { type: "string", description: "Newline-separated required documents" },
+        submissionMethod: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "sf_get_boq_costing",
+    description: "Read a tender's BOQ line items, costing percentages, and deterministic total/warning summary (never guesses unpriced items).",
+    inputSchema: {
+      type: "object",
+      required: ["itemId"],
+      properties: {
+        itemId: { type: "string", description: "The tender item UUID" },
+      },
+    },
+  },
+  {
+    name: "sf_list_documents",
+    description: "List tracked tender pack documents (ITT, specs, drawings, BOQs, addenda) and their statuses.",
+    inputSchema: {
+      type: "object",
+      required: ["itemId"],
+      properties: {
+        itemId: { type: "string", description: "The tender item UUID" },
+      },
+    },
+  },
 ];
 
 function toolResult(data: unknown) {
@@ -246,7 +295,13 @@ export async function handleMcpJsonRpc(ctx: Ctx, req: JsonRpcRequest): Promise<J
         case "sf_get_tender_detail": {
           const itemId = typeof args.id === "string" ? args.id : "";
           const row = await getItem(ctx, itemId);
-          const [notes, checklist] = await Promise.all([listNotes(ctx, itemId), getChecklist(ctx, itemId)]);
+          const [notes, checklist, documents, boq, quotes] = await Promise.all([
+            listNotes(ctx, itemId),
+            getChecklist(ctx, itemId),
+            getDocuments(ctx, itemId),
+            getBoq(ctx, itemId),
+            getQuotes(ctx, itemId),
+          ]);
           const norm = toNormalized(row);
           return {
             jsonrpc: "2.0",
@@ -256,10 +311,14 @@ export async function handleMcpJsonRpc(ctx: Ctx, req: JsonRpcRequest): Promise<J
               title: norm.title,
               buyer: norm.subtitle,
               mode: norm.mode,
+              provider: norm.provider,
               status: row.status,
               sourceUrl: norm.sourceUrl,
               fields: norm.fields,
               checklist,
+              documents,
+              boqSummary: boq.summary,
+              quotesCount: quotes.length,
               notes: notes.map((n) => ({ id: n.id, body: n.body, actor: n.actor, createdAt: n.createdAt })),
             }),
           };
@@ -280,6 +339,39 @@ export async function handleMcpJsonRpc(ctx: Ctx, req: JsonRpcRequest): Promise<J
         case "sf_get_company_profile": {
           const profile = await getProfile(ctx);
           return { jsonrpc: "2.0", id, result: toolResult(profile) };
+        }
+        case "sf_create_manual_tender": {
+          const s = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
+          const title = s("title").trim();
+          if (!title) return { jsonrpc: "2.0", id, result: toolError("title is required") };
+          const tenderId = await createManualTender(ctx, {
+            title,
+            buyer: s("buyer"),
+            reference: s("reference"),
+            sourceUrl: s("sourceUrl"),
+            geography: s("geography"),
+            summary: s("summary"),
+            categories: s("categories"),
+            opportunityType: s("opportunityType"),
+            deadline: s("deadline"),
+            budget: s("budget"),
+            eligibility: s("eligibility"),
+            requiredDocuments: s("requiredDocuments"),
+            submissionMethod: s("submissionMethod"),
+          });
+          return { jsonrpc: "2.0", id, result: toolResult({ id: tenderId, title, status: "reviewing" }) };
+        }
+        case "sf_get_boq_costing": {
+          const itemId = typeof args.itemId === "string" ? args.itemId : "";
+          await getItem(ctx, itemId);
+          const boq = await getBoq(ctx, itemId);
+          return { jsonrpc: "2.0", id, result: toolResult(boq) };
+        }
+        case "sf_list_documents": {
+          const itemId = typeof args.itemId === "string" ? args.itemId : "";
+          await getItem(ctx, itemId);
+          const documents = await getDocuments(ctx, itemId);
+          return { jsonrpc: "2.0", id, result: toolResult(documents) };
         }
         default:
           return {

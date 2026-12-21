@@ -57,6 +57,15 @@ export default async function ConnectPage() {
           <li>
             <code>sf_get_company_profile</code> — Read the SF Technical company profile used for scoring.
           </li>
+          <li>
+            <code>sf_create_manual_tender</code> — Log an offline tender (email/PDF) into the workspace as user input.
+          </li>
+          <li>
+            <code>sf_get_boq_costing</code> — Read BOQ line items, percentages, and deterministic costing summary.
+          </li>
+          <li>
+            <code>sf_list_documents</code> — List tracked tender pack documents and statuses.
+          </li>
         </ul>
       </section>
     </div>

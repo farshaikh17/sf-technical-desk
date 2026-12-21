@@ -10,12 +10,13 @@ import { ManualIntakeForm } from "./form";
 
 export const dynamic = "force-dynamic";
 
-export default function ManualIntakePage({
+export default async function ManualIntakePage({
   searchParams,
 }: {
-  searchParams: Record<string, string | string[] | undefined>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const error = typeof searchParams?.error === "string" ? searchParams.error : null;
+  const sp = await searchParams;
+  const error = typeof sp?.error === "string" ? sp.error : null;
 
   return (
     <div className="op-panel" style={{ maxWidth: "720px" }}>

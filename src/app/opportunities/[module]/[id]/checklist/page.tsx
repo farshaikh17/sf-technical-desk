@@ -1,19 +1,22 @@
 /**
- * Requirements checklist for a tender item — SF Technical.
- * Lists saved requirements, lets the user tick them off, add new ones, and import from the tender's
- * published eligibility and documents fields. All checklist data is user_input; it never changes
- * evidence-backed fields.
+ * Evidence-backed requirements checklist for a tender item — SF Technical.
+ * Supports status tracking (Pending / Met / Missing / N/A), optional evidence reference
+ * (certificate ID, document ref, or note), and 1-click import from published notice fields.
  */
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Banner } from "@/components/opportunities/ui";
+import { TenderBidTabs } from "@/components/opportunities/tender-tabs";
+import { Banner, Chip } from "@/components/opportunities/ui";
 import { Flash, one, type SearchParams } from "@/components/ui";
 import { isModuleId } from "@/core/opportunities/types";
 import { valueOf } from "@/core/opportunities/fields";
+import { getBoq } from "@/services/opportunities/boq";
+import { CHECKLIST_STATUSES, effectiveStatus, getChecklist } from "@/services/opportunities/checklist";
+import { getDocuments } from "@/services/opportunities/documents";
 import { getItem, NotFoundError, toNormalized } from "@/services/opportunities/items";
-import { getChecklist } from "@/services/opportunities/checklist";
+import { getQuotes } from "@/services/opportunities/quotes";
 import { getCtx } from "@/services/request";
-import { checklistAddAction, checklistDeleteAction, checklistImportAction, checklistToggleAction } from "../../../actions";
+import { checklistAddAction, checklistDeleteAction, checklistImportAction, checklistUpdateAction } from "../../../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +30,7 @@ export default async function ChecklistPage({
   const { module, id } = await params;
   if (!isModuleId(module)) notFound();
   const sp = await searchParams;
+  const searchId = one(sp.search);
   const ctx = await getCtx();
 
   let row;
@@ -39,11 +43,20 @@ export default async function ChecklistPage({
   if (row.module !== module) notFound();
 
   const it = toNormalized(row);
-  const checklist = await getChecklist(ctx, id);
-  const done = checklist.filter((c) => c.done).length;
+  const [checklist, docs, boq, quotes] = await Promise.all([
+    getChecklist(ctx, id),
+    getDocuments(ctx, id),
+    getBoq(ctx, id),
+    getQuotes(ctx, id),
+  ]);
+
+  const metCount = checklist.filter((c) => {
+    const st = effectiveStatus(c);
+    return st === "met" || st === "na";
+  }).length;
+  const missingCount = checklist.filter((c) => effectiveStatus(c) === "missing").length;
   const total = checklist.length;
 
-  // Pre-populate import candidates from eligibility and requiredDocuments fields
   const eligRaw = valueOf(it.fields.eligibility);
   const docsRaw = valueOf(it.fields.requiredDocuments);
   const importCandidates: string[] = [
@@ -51,174 +64,149 @@ export default async function ChecklistPage({
     ...(Array.isArray(docsRaw) ? docsRaw.map(String) : typeof docsRaw === "string" ? [docsRaw] : []),
   ].filter(Boolean);
 
-  const back = `/opportunities/${module}/${id}/checklist`;
-  const detailHref = `/opportunities/${module}/${id}${one(sp.search) ? `?search=${one(sp.search)}` : ""}`;
+  const back = `/opportunities/${module}/${id}/checklist${searchId ? `?search=${encodeURIComponent(searchId)}` : ""}`;
+  const detailHref = `/opportunities/${module}/${id}${searchId ? `?search=${encodeURIComponent(searchId)}` : ""}`;
 
   return (
-    <div className="op-panel" style={{ maxWidth: "720px" }}>
+    <div style={{ maxWidth: "960px" }}>
       <Flash sp={sp} />
-      <nav className="op-breadcrumb" aria-label="Breadcrumb">
-        <Link href="/opportunities">Opportunities</Link>
-        <span aria-hidden="true"> / </span>
-        <Link href={`/opportunities/${module}`}>{module === "tenders" ? "Tenders & Contracts" : module}</Link>
-        <span aria-hidden="true"> / </span>
-        <Link href={detailHref}>{row.title.slice(0, 60)}{row.title.length > 60 ? "…" : ""}</Link>
-        <span aria-hidden="true"> / </span>
+      <p className="small muted" style={{ margin: 0 }}>
+        <Link href="/opportunities/tenders">Tenders &amp; Contracts</Link> /{" "}
+        <Link href={detailHref}>{row.title.slice(0, 60)}{row.title.length > 60 ? "…" : ""}</Link> /{" "}
         <span aria-current="page">Requirements checklist</span>
-      </nav>
-
-      <h1 style={{ marginTop: "var(--space-3)" }}>Requirements checklist</h1>
-      <p className="muted" style={{ margin: "0 0 var(--space-3)" }}>
-        <strong>{row.title}</strong>
-        {row.subtitle && <> — {row.subtitle}</>}
       </p>
+      <h1 style={{ marginTop: ".35rem" }}>{row.title}</h1>
+      {row.subtitle && <p className="muted" style={{ marginTop: 0 }}>{row.subtitle}</p>}
+
+      <TenderBidTabs
+        module={module}
+        id={id}
+        active="checklist"
+        searchId={searchId}
+        counts={{
+          checklist: `${metCount}/${total}`,
+          docs: docs.length ? `${docs.filter((d) => d.status === "ready").length}/${docs.length}` : undefined,
+          boq: boq.items.length ? String(boq.items.length) : undefined,
+          quotes: quotes.length ? String(quotes.length) : undefined,
+        }}
+      />
 
       {total > 0 && (
-        <div className="op-banner info" role="status">
-          <strong>
-            {done} of {total} requirement{total !== 1 ? "s" : ""} ticked off
-          </strong>
-          {done === total && total > 0 && (
-            <> — all requirements checked.</>
-          )}
-        </div>
+        <Banner
+          tone={missingCount > 0 ? "bad" : metCount === total ? "ok" : "info"}
+          title={`${metCount} of ${total} requirements met / N/A${missingCount > 0 ? ` · ${missingCount} missing / gap` : ""}`}
+        >
+          <p style={{ margin: ".15rem 0 0" }}>
+            Record certificate IDs, policy dates, or document references as evidence for every compliance item.
+          </p>
+        </Banner>
       )}
 
-      {/* ── Checklist ── */}
-      {checklist.length === 0 ? (
-        <p className="muted" style={{ marginTop: "var(--space-3)" }}>
-          No requirements on this checklist yet. Add them below or import from the tender&apos;s published fields.
-        </p>
-      ) : (
-        <ul className="op-checklist" style={{ marginTop: "var(--space-3)", padding: 0, listStyle: "none" }}>
-          {checklist.map((item) => (
-            <li
-              key={item.id}
-              className="op-checklist-item"
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: "var(--space-2)",
-                padding: "var(--space-2) 0",
-                borderBottom: "1px solid var(--border)",
-              }}
-            >
-              {/* Toggle */}
-              <form
-                action={checklistToggleAction.bind(null, id, item.id)}
-                style={{ marginTop: ".1rem" }}
-              >
-                <input type="hidden" name="back" value={back} />
-                <input type="hidden" name="done" value={item.done ? "0" : "1"} />
-                <button
-                  type="submit"
-                  className="op-check-btn"
-                  aria-label={item.done ? `Mark "${item.text.slice(0, 40)}" not done` : `Mark "${item.text.slice(0, 40)}" done`}
-                  title={item.done ? "Mark as not done" : "Mark as done"}
-                  style={{
-                    background: item.done ? "var(--ok)" : "var(--surface-2)",
-                    border: "2px solid " + (item.done ? "var(--ok)" : "var(--border)"),
-                    borderRadius: "var(--radius-sm)",
-                    width: "20px",
-                    height: "20px",
-                    cursor: "pointer",
-                    flexShrink: 0,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    color: item.done ? "var(--accent-text)" : "transparent",
-                    fontSize: "12px",
-                  }}
-                >
-                  ✓
-                </button>
-              </form>
-
-              {/* Text */}
-              <span
-                style={{
-                  flex: 1,
-                  textDecoration: item.done ? "line-through" : "none",
-                  color: item.done ? "var(--muted)" : "inherit",
-                }}
-              >
-                {item.text}
-              </span>
-
-              {/* Delete */}
-              <form action={checklistDeleteAction.bind(null, id, item.id)}>
-                <input type="hidden" name="back" value={back} />
-                <button
-                  type="submit"
-                  className="op-check-del"
-                  aria-label={`Remove "${item.text.slice(0, 40)}"`}
-                  title="Remove"
-                  style={{
-                    background: "none",
-                    border: "none",
-                    cursor: "pointer",
-                    color: "var(--muted)",
-                    fontSize: "16px",
-                    lineHeight: 1,
-                    padding: "2px 4px",
-                  }}
-                >
-                  ×
-                </button>
-              </form>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {/* ── Add new item ── */}
-      <section style={{ marginTop: "var(--space-4)" }}>
-        <h2 style={{ fontSize: "1rem" }}>Add a requirement</h2>
-        <form action={checklistAddAction.bind(null, id)} style={{ display: "flex", gap: "var(--space-2)" }}>
-          <input type="hidden" name="back" value={back} />
-          <input
-            type="text"
-            name="text"
-            required
-            maxLength={500}
-            placeholder="e.g. ISO 9001 certification"
-            className="op-input"
-            style={{ flex: 1 }}
-          />
-          <button type="submit" className="primary">
-            Add
-          </button>
-        </form>
+      <section className="op-panel">
+        <h2 style={{ marginTop: 0 }}>Compliance &amp; Eligibility Requirements</h2>
+        {checklist.length === 0 ? (
+          <p className="muted">No requirements on this checklist yet. Add one below or import from the tender&apos;s published fields.</p>
+        ) : (
+          <ul className="plain">
+            {checklist.map((item) => {
+              const st = effectiveStatus(item);
+              const meta = CHECKLIST_STATUSES.find((s) => s.id === st) ?? CHECKLIST_STATUSES[0];
+              return (
+                <li key={item.id} style={{ padding: ".8rem 0" }}>
+                  <div className="spread" style={{ gap: ".75rem", alignItems: "center" }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <span style={{ fontWeight: 600 }}>{item.text}</span>{" "}
+                      <Chip tone={meta.tone}>{meta.label}</Chip>
+                    </div>
+                    <form action={checklistDeleteAction.bind(null, id, item.id)}>
+                      <input type="hidden" name="back" value={back} />
+                      <button type="submit" className="small danger" aria-label={`Remove "${item.text.slice(0, 40)}"`}>
+                        Remove
+                      </button>
+                    </form>
+                  </div>
+                  <form
+                    action={checklistUpdateAction.bind(null, id, item.id)}
+                    className="inline"
+                    style={{ marginTop: ".5rem", alignItems: "center" }}
+                  >
+                    <input type="hidden" name="back" value={back} />
+                    <label style={{ width: "170px" }}>
+                      <span className="sr-only">Status</span>
+                      <select name="status" defaultValue={st}>
+                        {CHECKLIST_STATUSES.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label style={{ flex: "1 1 240px" }}>
+                      <span className="sr-only">Evidence reference</span>
+                      <input
+                        type="text"
+                        name="evidence"
+                        defaultValue={item.evidence ?? ""}
+                        maxLength={500}
+                        placeholder="Evidence ref (e.g. CHAS #12345 exp. 2027-06, Section 3.2)"
+                      />
+                    </label>
+                    <button type="submit" className="small">
+                      Update
+                    </button>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
-      {/* ── Import from tender fields ── */}
-      {importCandidates.length > 0 && (
-        <section style={{ marginTop: "var(--space-4)" }}>
-          <h2 style={{ fontSize: "1rem" }}>Import from tender fields</h2>
-          <p className="small muted">
-            The following items come from the tender&apos;s published eligibility and document
-            requirements. Items already on the checklist are skipped.
-          </p>
-          <form action={checklistImportAction.bind(null, id)}>
+      <div className="grid cols-2" style={{ marginTop: "var(--space-3)" }}>
+        <section className="op-panel">
+          <h2 style={{ marginTop: 0, fontSize: "1.05rem" }}>Add a requirement</h2>
+          <form action={checklistAddAction.bind(null, id)} className="stack">
             <input type="hidden" name="back" value={back} />
-            {importCandidates.map((c, i) => (
-              <input key={i} type="hidden" name="texts" value={c} />
-            ))}
-            <ul className="small" style={{ marginBottom: "var(--space-2)" }}>
-              {importCandidates.map((c, i) => (
-                <li key={i}>{c}</li>
-              ))}
-            </ul>
-            <button type="submit" className="secondary">
-              Import all ({importCandidates.length})
-            </button>
+            <label>
+              Requirement
+              <input type="text" name="text" required maxLength={500} placeholder="e.g. ISO 9001 quality management certificate" />
+            </label>
+            <div>
+              <button type="submit" className="primary small">
+                Add requirement
+              </button>
+            </div>
           </form>
         </section>
-      )}
 
-      <p style={{ marginTop: "var(--space-4)" }}>
-        <Link href={detailHref}>← Back to tender detail</Link>
-      </p>
+        <section className="op-panel">
+          <h2 style={{ marginTop: 0, fontSize: "1.05rem" }}>Import from tender fields</h2>
+          {importCandidates.length > 0 ? (
+            <form action={checklistImportAction.bind(null, id)} className="stack">
+              <input type="hidden" name="back" value={back} />
+              {importCandidates.map((c, i) => (
+                <input key={i} type="hidden" name="texts" value={c} />
+              ))}
+              <p className="small muted" style={{ margin: 0 }}>
+                Pulls published eligibility &amp; required document clauses into this checklist (duplicates skipped):
+              </p>
+              <ul className="small" style={{ margin: 0, paddingLeft: "1.2rem" }}>
+                {importCandidates.slice(0, 5).map((c, i) => (
+                  <li key={i}>{c}</li>
+                ))}
+                {importCandidates.length > 5 && <li className="muted">…plus {importCandidates.length - 5} more</li>}
+              </ul>
+              <div>
+                <button type="submit" className="small">
+                  Import all ({importCandidates.length})
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="muted small">No eligibility or required document clauses were published on this notice.</p>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

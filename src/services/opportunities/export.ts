@@ -24,7 +24,7 @@ function rowFor(item: OppItemRow, match: MatchResult | null, notes: string): Rec
   const def = moduleDef(mod);
   const it = toNormalized(item);
   const row: Record<string, unknown> = {
-    "Data mode": item.mode === "demo" ? DEMO_LABEL : "Live",
+    "Data mode": item.provider === "manual-intake" ? "Manual entry (user input)" : item.mode === "demo" ? DEMO_LABEL : "Live",
     Name: item.title,
     Detail: item.subtitle ?? "",
   };

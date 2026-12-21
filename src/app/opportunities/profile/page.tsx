@@ -1,5 +1,6 @@
-import { profileAction } from "../actions";
+import { loadSampleProfileAction, profileAction } from "../actions";
 import { PendingButton } from "@/components/opportunities/client";
+import { Banner } from "@/components/opportunities/ui";
 import { Flash, type SearchParams } from "@/components/ui";
 import { getProfile } from "@/services/opportunities/profile";
 import { getCtx } from "@/services/request";
@@ -14,6 +15,16 @@ export default async function ProfilePage({ searchParams }: { searchParams: Sear
       <Flash sp={sp} />
       <h1>Company profile</h1>
       <p className="intro">Used to explain tender matches: which services a notice mentions, whether it&apos;s in your regions and contract range, and which certifications it asks for. It stays in your workspace and is never sent to a data source.</p>
+      {!p.services.length && (
+        <Banner tone="info" title="Quick start for demoing">
+          <form action={loadSampleProfileAction} className="inline" style={{ marginTop: ".4rem", alignItems: "center" }}>
+            <span>Pre-fill an editable SF Technical engineering profile so tender scores light up immediately:</span>
+            <PendingButton className="small primary" pending="Loading…">
+              Load sample SF Technical profile
+            </PendingButton>
+          </form>
+        </Banner>
+      )}
       <form action={profileAction} className="op-panel stack" style={{ maxWidth: 820 }}>
         <div className="fields">
           <label>

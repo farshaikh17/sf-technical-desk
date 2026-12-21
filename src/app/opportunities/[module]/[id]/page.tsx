@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { addToListAction, aiSummaryAction, createListAction, noteAction, removeFromListAction, saveAction, statusAction, unsaveAction } from "../../actions";
 import { copyFor } from "@/brand/copy";
 import { AutoSubmitSelect, PendingButton } from "@/components/opportunities/client";
+import { TenderBidTabs } from "@/components/opportunities/tender-tabs";
 import { Banner, Chip, DemoBanner, ExtLink, FieldRow, ModeChip, ScoreBreakdown, ScoreRing, StatusChip } from "@/components/opportunities/ui";
 import { BackLink, Flash, one, type SearchParams } from "@/components/ui";
 import { fmtWhen } from "@/components/format";
@@ -11,7 +12,11 @@ import { completeness, sourcesOf, valueOf } from "@/core/opportunities/fields";
 import { moduleDef } from "@/core/opportunities/modules";
 import { suggestedAngle, sponsorQuery } from "@/core/opportunities/modules/sponsors";
 import { EVIDENCE_LABELS, isModuleId, type MatchResult } from "@/core/opportunities/types";
+import { getBoq } from "@/services/opportunities/boq";
+import { effectiveStatus, getChecklist } from "@/services/opportunities/checklist";
+import { getDocuments } from "@/services/opportunities/documents";
 import { getItem, listLists, listNotes, listsForItem, NotFoundError, toNormalized } from "@/services/opportunities/items";
+import { getQuotes } from "@/services/opportunities/quotes";
 import { getSearch } from "@/services/opportunities/search";
 import { getCtx } from "@/services/request";
 import { aiEnrichmentStatus } from "@/sources/opportunities/ai-enricher";
@@ -38,7 +43,16 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
   const match = row.lastMatch as unknown as MatchResult | null;
   const searchId = one(sp.search) ?? row.lastSearchId ?? undefined;
   const search = row.lastSearchId ? await getSearch(ctx, row.lastSearchId) : null;
-  const [notes, lists, inLists] = await Promise.all([listNotes(ctx, id), listLists(ctx, module), listsForItem(ctx, id)]);
+  const [notes, lists, inLists, checklist, docs, boq, quotes] = await Promise.all([
+    listNotes(ctx, id),
+    listLists(ctx, module),
+    listsForItem(ctx, id),
+    module === "tenders" ? getChecklist(ctx, id) : Promise.resolve([]),
+    module === "tenders" ? getDocuments(ctx, id) : Promise.resolve([]),
+    module === "tenders" ? getBoq(ctx, id) : Promise.resolve(null),
+    module === "tenders" ? getQuotes(ctx, id) : Promise.resolve([]),
+  ]);
+  const isManual = row.provider === "manual-intake";
   const back = `/opportunities/${module}/${id}${searchId ? `?search=${searchId}` : ""}`;
   const providers = row.provider.split("+").map((p) => providerInfo(p));
   const comp = completeness(it.fields, def.keyFields);
@@ -56,21 +70,26 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
       <div className="op-head" style={{ alignItems: "flex-start" }}>
         <div style={{ minWidth: 0 }}>
           <div className="row" style={{ gap: ".35rem", marginBottom: ".3rem" }}>
-            <ModeChip mode={row.mode} />
+            <ModeChip mode={row.mode} provider={row.provider} />
             <StatusChip module={module} status={row.status} />
           </div>
           <h1>{row.title}</h1>
           {row.subtitle && <p className="intro" style={{ margin: 0 }}>{row.subtitle}</p>}
         </div>
-        {module === "tenders" && (
-          <div>
-            <Link href={`/opportunities/tenders/${id}/checklist${searchId ? `?search=${searchId}` : ""}`} className="button small">
-              ✓ Requirements checklist
-            </Link>
-          </div>
-        )}
       </div>
-      {row.mode === "demo" && <DemoBanner />}
+      {row.mode === "demo" && !isManual && <DemoBanner />}
+      <TenderBidTabs
+        module={module}
+        id={id}
+        active="overview"
+        searchId={searchId}
+        counts={{
+          checklist: checklist.length ? `${checklist.filter((c) => ["met", "na"].includes(effectiveStatus(c))).length}/${checklist.length}` : undefined,
+          docs: docs.length ? `${docs.filter((d) => d.status === "ready").length}/${docs.length}` : undefined,
+          boq: boq && boq.items.length ? String(boq.items.length) : undefined,
+          quotes: quotes.length ? String(quotes.length) : undefined,
+        }}
+      />
 
       <div className="op-detail">
         <div>

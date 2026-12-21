@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Brand configurations. One deployment = one brand, chosen with the BRAND environment variable
  * (server-side). Everything visual is a token here; components only read CSS variables, so a new
  * brand never needs a code change outside this folder. See docs/DESIGNERS.md.
@@ -20,7 +20,7 @@ export interface ColorTokens {
   warnBg: string;
   bad: string;
   badBg: string;
-  /** Used only for "demo data" labelling â€” keep it distinct from status colours. */
+  /** Used only for "demo data" labelling — keep it distinct from status colours. */
   demo: string;
   demoBg: string;
   focus: string;
@@ -38,7 +38,7 @@ export interface Brand {
   fonts: { body: string; heading: string; mono: string; baseSize: string };
   radius: { sm: string; md: string; lg: string; pill: string };
   shadow: { sm: string; md: string; lg: string };
-  /** Base spacing unit; the scale is 0.25Ã—, 0.5Ã—, 1Ã—, 1.5Ã—, 2Ã—, 3Ã— of it. */
+  /** Base spacing unit; the scale is 0.25×, 0.5×, 1×, 1.5×, 2×, 3× of it. */
   space: string;
   light: ColorTokens;
   dark: ColorTokens;
@@ -54,7 +54,7 @@ export const defaultBrand: Brand = {
   id: "default",
   appName: "Opportunity Desk",
   productName: "Opportunity Desk",
-  tagline: "Find tenders, sponsors, suppliers and locations â€” with the evidence behind every fact.",
+  tagline: "Find tenders, sponsors, suppliers and locations — with the evidence behind every fact.",
   logoMark: "OD",
   fonts: { body: SYSTEM_SANS, heading: SYSTEM_SANS, mono: MONO, baseSize: "16px" },
   radius: { sm: "8px", md: "10px", lg: "16px", pill: "999px" },
@@ -77,7 +77,7 @@ export const meridianBrand: Brand = {
   id: "meridian",
   appName: "Meridian",
   productName: "Meridian Bid Intelligence",
-  tagline: "Public-sector opportunities, sponsors and suppliers â€” sourced, dated and explained.",
+  tagline: "Public-sector opportunities, sponsors and suppliers — sourced, dated and explained.",
   logoMark: "Me",
   fonts: { body: '"Inter", ' + SYSTEM_SANS, heading: 'Georgia, "Times New Roman", serif', mono: MONO, baseSize: "15px" },
   radius: { sm: "3px", md: "5px", lg: "8px", pill: "4px" },
@@ -122,7 +122,7 @@ export const fieldstoneBrand: Brand = {
     bad: "#f2a690", badBg: "#3a1e16", demo: "#dcb6ef", demoBg: "#2e1d38", focus: "#f3b54a",
   },
   copy: {
-    "workspace.intro": "Find sponsors, suppliers, tenders and new locations for your business â€” every result shows where its facts come from.",
+    "workspace.intro": "Find sponsors, suppliers, tenders and new locations for your business — every result shows where its facts come from.",
     "module.sponsors.name": "Sponsors & partners",
     "module.expansion.name": "New locations",
   },
@@ -133,7 +133,7 @@ export const sfTechnicalBrand: Brand = {
   id: "sf-technical",
   appName: "SF Technical",
   productName: "SF Technical Opportunity Desk",
-  tagline: "Engineering and construction tenders, suppliers and costings â€” sourced, verified and ready to review.",
+  tagline: "Engineering and construction tenders, suppliers and costings — sourced, verified and ready to review.",
   logoMark: "SF",
   fonts: { body: '"Inter", ' + SYSTEM_SANS, heading: 'Georgia, "Times New Roman", serif', mono: MONO, baseSize: "15px" },
   radius: { sm: "3px", md: "5px", lg: "8px", pill: "4px" },
@@ -176,7 +176,7 @@ export function activeBrand(): Brand {
 const kebab = (s: string) => s.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
 
 function colorVars(c: ColorTokens): string {
-  // Short names keep the existing stylesheet's variables (--bg, --accent, --ok-bg â€¦) working.
+  // Short names keep the existing stylesheet's variables (--bg, --accent, --ok-bg …) working.
   return Object.entries(c)
     .map(([k, v]) => `--${kebab(k).replace(/^surface2$/, "surface-2").replace("surface2", "surface-2")}:${v};`)
     .join("");
