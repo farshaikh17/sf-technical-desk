@@ -6,7 +6,7 @@
  * never sends outreach. Suggested angles are labelled as suggestions.
  */
 import { z } from "zod";
-import { fmtDate } from "../dates";
+import { checkDeadline, fmtDate, type Deadline } from "../dates";
 import { displayValue, valueOf } from "../fields";
 import type { ModuleDef, RankContext } from "../module";
 import { choice, commonQuery, list, optNum, optText } from "../query";
@@ -34,6 +34,7 @@ export const sponsorQuery = z.object({
   sponsorshipType: choice(["any", "cash", "in_kind", "media", "venue", "naming", "content"] as const, "any"),
   audienceSize: optNum(0, 1e10),
   requestedBudget: optNum(0, 1e10),
+  frameworkStage: choice(["any", "open", "planned", "awarded"] as const, "any"),
 });
 export type SponsorQuery = z.infer<typeof sponsorQuery>;
 
@@ -52,7 +53,22 @@ export interface ContactChannel {
   label: string;
 }
 
+export const FRAMEWORK_STAGES = [
+  ["any", "Any stage"],
+  ["open", "Open to bids"],
+  ["planned", "Planned"],
+  ["awarded", "Awarded"],
+] as const;
+
 const FIELD_LABELS = {
+  frameworkStage: "Stage",
+  frameworkBuyer: "Run by",
+  frameworkDeadline: "Deadline to bid",
+  frameworkValue: "Published value",
+  frameworkPeriod: "Runs for",
+  frameworkEnds: "Ends",
+  frameworkSuppliers: "Suppliers appointed",
+  frameworkScope: "Scope (published)",
   industry: "Industry",
   geography: "Markets / geography",
   website: "Website",
@@ -64,11 +80,16 @@ const FIELD_LABELS = {
   sponsorshipBudget: "Sponsorship budget",
 } as const;
 
+const FRAMEWORK_FIELDS = ["frameworkStage", "frameworkBuyer", "frameworkDeadline", "frameworkValue", "frameworkPeriod", "frameworkEnds", "frameworkSuppliers", "frameworkScope"] as const;
+
 const KEY_FIELDS = ["industry", "geography", "website", "audienceFocus", "pastSponsorships", "contactChannel"] as const;
 
 const history = (it: NormalizedItem): PastSponsorship[] => (valueOf(it.fields.pastSponsorships as Field<PastSponsorship[]>) ?? []) as PastSponsorship[];
 
 function formatField(key: string, f: Field | undefined): string {
+  if (key === "frameworkStage") return displayValue(f, (v) => FRAMEWORK_STAGES.find(([id]) => id === v)?.[1] ?? String(v));
+  if (key === "frameworkDeadline") return f?.state === "known" ? displayValue(f, (v) => `${(v as Deadline).date ? fmtDate((v as Deadline).date) : (v as Deadline).raw}${(v as Deadline).time ? ` ${(v as Deadline).time}` : ""}`) : (f?.note ?? "Unknown");
+  if (key === "frameworkEnds") return displayValue(f, (v) => fmtDate(String(v)));
   if (key === "pastSponsorships")
     return displayValue(f, (v) => (v as PastSponsorship[]).map((p) => `${p.title}${p.date ? ` (${fmtDate(p.date)})` : " (date unknown)"}`).join("; "));
   if (key === "contactChannel") return displayValue(f, (v) => `${(v as ContactChannel).label}: ${(v as ContactChannel).value}`);
@@ -90,7 +111,43 @@ export function recencyWeight(date: string | null, now: Date): number {
   return 0.25;
 }
 
+const frameworkText = (it: NormalizedItem) => joinText(it.title, valueOf(it.fields.industry), valueOf(it.fields.frameworkScope));
+const frameworkWants = (q: SponsorQuery) => [...phrases(q.description ?? ""), ...q.industries, ...q.categories];
+
+function rankFramework(it: NormalizedItem, q: SponsorQuery, ctx: RankContext): MatchResult {
+  const text = frameworkText(it);
+  const reasons: string[] = [];
+  const flags: string[] = [];
+  const asked = frameworkWants(q);
+  const want = asked.length ? asked : ctx.profile.services;
+  const fit = phraseScore(text, want);
+  if (fit.hits.length) reasons.push(`Its scope covers ${fit.hits.slice(0, 5).join(", ")}.`);
+  const stage = valueOf(it.fields.frameworkStage) as string;
+  const deadline = valueOf(it.fields.frameworkDeadline as Field<Deadline>);
+  const left = checkDeadline(deadline, ctx.now);
+  const ends = valueOf(it.fields.frameworkEnds) as string | null;
+  if (stage === "open") reasons.push(deadline ? `Open to bids: ${left.label}.` : "Open to bids.");
+  if (stage === "planned") reasons.push("Announced before it opens, so there is time to prepare or talk to the buyer.");
+  if (stage === "awarded") {
+    const names = ((valueOf(it.fields.frameworkSuppliers) as string[] | null) ?? []);
+    if (names.length) reasons.push(`${names.length} supplier${names.length === 1 ? "" : "s"} appointed: possible partners or main contractors to work for.`);
+    if (ends) reasons.push(`Ends ${fmtDate(ends)}, after which it may be let again.`);
+    flags.push("New suppliers usually can't join until it is let again, unless it is an open framework.");
+  }
+  if (stage === "open" && !deadline) flags.push("Deadline not published in the notice data: check the notice.");
+  if (it.fields.frameworkValue?.state === "known") flags.push("A framework's value is a ceiling across all suppliers, not guaranteed work.");
+  const geo = (valueOf(it.fields.geography) as string[] | null) ?? [];
+  const regions = [...phrases(q.location ?? ""), ...(q.location ? [] : ctx.profile.regions)];
+  const c: ScoreComponent[] = [
+    { key: "scope", label: asked.length ? "Scope matches your search" : "Scope matches your services (profile)", weight: 50, score: fit.score === null ? null : Math.min(1, fit.hits.length / Math.min(3, want.length)), detail: want.length ? `Matched: ${fit.hits.join(", ") || "none"}` : "Describe your work, or add services to your profile" },
+    { key: "stage", label: "Can you act on it", weight: 30, score: stage === "open" ? (left.status === "closing_soon" ? 0.7 : 1) : stage === "planned" ? 0.8 : 0.3, detail: FRAMEWORK_STAGES.find(([v]) => v === stage)?.[1] ?? "Unknown" },
+    { key: "geography", label: "Area covered", weight: 20, score: regions.length && geo.length ? (regions.some((r) => geo.some((g) => includesCi(g, r) || includesCi(r, g))) ? 1 : 0) : null, detail: geo.join(", ") || "Not published" },
+  ];
+  return { ...aggregate(c), reasons, flags };
+}
+
 function rankOne(it: NormalizedItem, q: SponsorQuery, ctx: RankContext): MatchResult {
+  if (it.fields.frameworkStage) return rankFramework(it, q, ctx);
   const reasons: string[] = [];
   const flags: string[] = [];
   const hist = history(it);
@@ -185,15 +242,41 @@ export const sponsors: ModuleDef<SponsorQuery> = {
     { id: "declined", label: "Declined", tone: "neutral" },
   ],
   fieldLabels: FIELD_LABELS,
+  optionalFields: FRAMEWORK_FIELDS,
   keyFields: KEY_FIELDS,
-  criticalFields: ["pastSponsorships", "seekingSponsorship", "contactChannel", "sponsorshipBudget"],
-  columns: [col("industry", true), col("geography", true), col("website", true), col("pastSponsorships", true), col("seekingSponsorship"), col("sponsorshipTypes"), col("contactChannel"), col("audienceFocus")],
-  compareRows: [col("industry"), col("geography"), col("audienceFocus"), col("pastSponsorships"), col("sponsorshipTypes"), col("seekingSponsorship"), col("contactChannel")],
+  criticalFields: ["frameworkDeadline", "frameworkValue", "pastSponsorships", "seekingSponsorship", "contactChannel", "sponsorshipBudget"],
+  columns: [col("frameworkStage", true), col("frameworkDeadline", true), col("frameworkValue", true), col("frameworkPeriod", true), col("frameworkBuyer"), col("frameworkSuppliers"), col("frameworkEnds"), col("frameworkScope"), col("industry", true), col("geography", true), col("website", true), col("pastSponsorships", true), col("seekingSponsorship"), col("sponsorshipTypes"), col("contactChannel"), col("audienceFocus")],
+  compareRows: [col("frameworkStage"), col("frameworkBuyer"), col("frameworkDeadline"), col("frameworkValue"), col("frameworkPeriod"), col("frameworkSuppliers"), col("industry"), col("geography"), col("audienceFocus"), col("pastSponsorships"), col("sponsorshipTypes"), col("seekingSponsorship"), col("contactChannel")],
   rank: (items, q, ctx) => items.map((it) => rankOne(it, q, ctx)),
   keep: (it, q) => {
+    if (it.fields.frameworkStage) {
+      if (q.frameworkStage !== "any" && valueOf(it.fields.frameworkStage) !== q.frameworkStage) return false;
+      const want = frameworkWants(q);
+      if (want.length && !phraseScore(frameworkText(it), want).hits.length) return false;
+      const geo = (valueOf(it.fields.geography) as string[] | null) ?? [];
+      return !q.location || !geo.length || phrases(q.location).some((l) => geo.some((g) => includesCi(g, l)));
+    }
     if (q.industries.length && !phraseScore(joinText(valueOf(it.fields.industry), valueOf(it.fields.audienceFocus), history(it).map((h) => h.category)), q.industries).hits.length) return false;
     return true;
   },
-  describeQuery: (q) => [q.description?.slice(0, 60), q.audience, q.location, q.industries.join(", ")].filter(Boolean).join(" · ") || "All brands",
+  describeQuery: (q) => [q.description?.slice(0, 60), q.audience, q.location, q.industries.join(", "), q.frameworkStage !== "any" && FRAMEWORK_STAGES.find(([v]) => v === q.frameworkStage)?.[1]].filter(Boolean).join(" · ") || "All brands",
   formatField,
+};
+
+/** The same module as a frameworks finder for an engineering contractor. */
+export const engineeringFrameworks: ModuleDef<SponsorQuery> = {
+  ...sponsors,
+  filters: [
+    { name: "industries", label: "Work you do", type: "text", group: "What", placeholder: "e.g. drainage, highways, refurbishment", hint: "Comma-separated. Leave blank to see every framework, ranked by your company profile.", wide: true },
+    { name: "frameworkStage", label: "Stage", type: "select", group: "What", options: FRAMEWORK_STAGES },
+    { name: "location", label: "Region", type: "text", group: "Where", placeholder: "e.g. Wales, North West" },
+  ],
+  statuses: [
+    { id: "shortlisted", label: "Shortlisted", tone: "info" },
+    { id: "researching", label: "Researching", tone: "info" },
+    { id: "contacted", label: "Contacted (by you)", tone: "warn", humanAction: true },
+    { id: "negotiating", label: "Applying (by you)", tone: "ok", humanAction: true },
+    { id: "declined", label: "Not pursuing", tone: "neutral" },
+  ],
+  describeQuery: (q) => sponsors.describeQuery(q).replace(/^All brands$/, "All frameworks"),
 };

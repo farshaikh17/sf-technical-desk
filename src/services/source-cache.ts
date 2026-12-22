@@ -37,16 +37,30 @@ export async function readCacheMany<T>(db: Db, keys: string[], maxAgeMs: number)
   return out;
 }
 
-export async function writeCache(db: Db, key: string, value: unknown): Promise<void> {
+/** D1 refuses values over 2 MB; stay clear of it (measured in bytes, not characters). */
+export const MAX_CACHE_BYTES = 1_800_000;
+
+/**
+ * Keep a page for later. The cache only saves time, so a page that is too big, or a write that fails,
+ * is skipped rather than failing the search that fetched it.
+ */
+export async function writeCache(db: Db, key: string, value: unknown): Promise<boolean> {
+  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_CACHE_BYTES) return false;
   const fetchedAt = new Date().toISOString();
-  await db
-    .insert(sourceCache)
-    .values({ key, fetchedAt, value })
-    .onConflictDoUpdate({ target: sourceCache.key, set: { value, fetchedAt } });
+  try {
+    await db
+      .insert(sourceCache)
+      .values({ key, fetchedAt, value })
+      .onConflictDoUpdate({ target: sourceCache.key, set: { value, fetchedAt } });
+    return true;
+  } catch (e) {
+    console.warn("source cache write skipped:", e instanceof Error ? e.message : e);
+    return false;
+  }
 }
 
-/** Drop anything older than 7 days (no provider reuses data that long). */
+/** Drop anything older than a day (pages are reused for 30 minutes at most). Runs after each live search. */
 export async function pruneCache(db: Db): Promise<void> {
-  const cutoff = new Date(Date.now() - 7 * 24 * HOUR).toISOString();
+  const cutoff = new Date(Date.now() - 24 * HOUR).toISOString();
   await db.delete(sourceCache).where(lt(sourceCache.fetchedAt, cutoff));
 }

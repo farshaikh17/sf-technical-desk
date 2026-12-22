@@ -46,6 +46,9 @@ export default async function ConnectPage() {
             <code>sf_list_saved_tenders</code> — List saved tenders and their tracking statuses.
           </li>
           <li>
+            <code>sf_get_bid_board</code> — See every bid&apos;s deadline, readiness and next action.
+          </li>
+          <li>
             <code>sf_get_tender_detail</code> — Read full evidence-backed fields, conflicts, notes &amp; checklist.
           </li>
           <li>
@@ -65,6 +68,27 @@ export default async function ConnectPage() {
           </li>
           <li>
             <code>sf_list_documents</code> — List tracked tender pack documents and statuses.
+          </li>
+          <li>
+            <code>sf_search_suppliers</code> — Find firms that won public contracts for a kind of work.
+          </li>
+          <li>
+            <code>sf_search_frameworks</code> — Find frameworks that are planned, open to bids or awarded.
+          </li>
+          <li>
+            <code>sf_get_market</code> — See who buys, who wins and which contracts end soon.
+          </li>
+          <li>
+            <code>sf_get_buyer_history</code> — Read what a tender&apos;s buyer has bought before.
+          </li>
+          <li>
+            <code>sf_list_new_matches</code> — List tenders that are new for your watches.
+          </li>
+          <li>
+            <code>sf_list_library</code> — Read your certificates, insurance and standard answers.
+          </li>
+          <li>
+            <code>sf_get_results</code> — Read your win rate and lessons.
           </li>
         </ul>
       </section>

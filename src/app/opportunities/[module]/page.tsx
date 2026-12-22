@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { searchAction } from "../actions";
+import { searchAction, watchCreateAction } from "../actions";
 import { copyFor } from "@/brand/copy";
+import { PendingButton } from "@/components/opportunities/client";
 import { AreaMap, type MapPoint } from "@/components/opportunities/area-map";
 import { ResultCard, ResultsTable, SearchForm } from "@/components/opportunities/results";
 import { DemoBanner, EmptyState, ModeChip, SearchStatus } from "@/components/opportunities/ui";
@@ -19,6 +20,9 @@ import { LiveCoverage } from "@/components/opportunities/ui";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
+/** Results shown before "Show all". */
+const PAGE = 50;
+
 export default async function ModulePage({ params, searchParams }: { params: Promise<{ module: string }>; searchParams: SearchParams }) {
   const { module } = await params;
   if (!isModuleId(module)) notFound();
@@ -31,6 +35,7 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
   const result = searchId ? await searchResults(ctx, searchId) : null;
   const search = result && result.search.module === module ? result.search : null;
   const rows = search ? result!.rows : [];
+  const shown = one(sp.show) === "all" ? rows : rows.slice(0, PAGE);
   const live = liveAvailability(module);
   const liveScope = providersFor(module, "live")
     .map((p) => p.coverage?.())
@@ -65,6 +70,11 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
               + Add tender manually
             </Link>
           </div>
+        )}
+        {module === "expansion" && (
+          <Link href="/opportunities/site-check" className="button small">
+            Check a site by postcode
+          </Link>
         )}
       </div>
       {searchId && !search && <p className="flash error">That search isn&apos;t in your workspace. Run a new search below.</p>}
@@ -101,6 +111,13 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
                       </span>
                     </div>
                     <div className="row">
+                      {module === "tenders" && search.mode === "live" && (
+                        <form action={watchCreateAction}>
+                          <input type="hidden" name="back" value={back} />
+                          <input type="hidden" name="searchId" value={search.id} />
+                          <PendingButton className="small">Watch this search</PendingButton>
+                        </form>
+                      )}
                       {module !== "expansion" && (
                         <nav className="op-seg" aria-label="Result layout">
                           <Link href={viewHref("cards")} aria-current={view === "cards" ? "true" : undefined}>
@@ -133,7 +150,7 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
                       <ResultsTable module={module} def={def} rows={rows} searchId={search.id} />
                       <h3>Areas, best first</h3>
                       <ol className="op-results">
-                        {rows.map((r) => (
+                        {shown.map((r) => (
                           <ResultCard key={r.item.id} module={module} def={def} row={r} searchId={search.id} back={back} />
                         ))}
                       </ol>
@@ -142,10 +159,15 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
                     <ResultsTable module={module} def={def} rows={rows} searchId={search.id} />
                   ) : (
                     <ol className="op-results">
-                      {rows.map((r) => (
+                      {shown.map((r) => (
                         <ResultCard key={r.item.id} module={module} def={def} row={r} searchId={search.id} back={back} />
                       ))}
                     </ol>
+                  )}
+                  {shown.length < rows.length && (view !== "table" || module === "expansion") && (
+                    <p>
+                      The best {PAGE} are shown. <Link href={`${viewHref(view)}&show=all`}>Show all {rows.length}</Link>
+                    </p>
                   )}
                 </>
               )}

@@ -31,6 +31,26 @@ const paths: Record<string, React.ReactNode> = {
       <circle cx="12" cy="10" r="2.2" />
     </>
   ),
+  board: (
+    <>
+      <rect x="3" y="4" width="5" height="16" rx="1.2" />
+      <rect x="9.5" y="4" width="5" height="11" rx="1.2" />
+      <rect x="16" y="4" width="5" height="7" rx="1.2" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7z" />
+      <path d="M10 20a2.2 2.2 0 0 0 4 0" />
+    </>
+  ),
+  market: <path d="M4 20V11M10 20V5M16 20v-7M21 20H3" />,
+  library: (
+    <>
+      <path d="M5 4h4v16H5zM9 4h4v16H9z" />
+      <path d="m14.5 5.2 3.8-1 3.2 14.8-3.8 1z" />
+    </>
+  ),
   saved: <path d="M6 3h12v18l-6-4-6 4z" />,
   profile: (
     <>

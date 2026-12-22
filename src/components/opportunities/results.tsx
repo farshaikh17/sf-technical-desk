@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { saveAction } from "@/app/opportunities/actions";
 import { copyFor } from "@/brand/copy";
-import type { FilterDef, ModuleDef } from "@/core/opportunities/module";
+import { columnsFor, type FilterDef, type ModuleDef } from "@/core/opportunities/module";
 import { DEFAULT_WEIGHTS } from "@/core/opportunities/modules/expansion";
 import { SIMULATIONS } from "@/core/opportunities/query";
 import type { MatchResult, ModuleId } from "@/core/opportunities/types";
@@ -90,7 +90,7 @@ export function SearchForm({
 }) {
   const { t } = copyFor();
   const groups = [...new Set(def.filters.map((f) => f.group))];
-  const mode = query.mode === "live" && live.ok ? "live" : "demo";
+  const mode = live.ok && query.mode !== "demo" ? "live" : "demo";
   return (
     <details className="op-filters" id="filters" open>
       <summary>Search filters</summary>
@@ -113,7 +113,7 @@ export function SearchForm({
               {liveScope.map((c) => (
                 <p key={c}>{c}</p>
               ))}
-              <p>No results means no match among the notices read — not that no relevant tenders exist.</p>
+              <p>No results means no match among the records read, not that nothing exists.</p>
             </details>
           )}
         </fieldset>
@@ -163,7 +163,7 @@ function detailHref(module: ModuleId, id: string, searchId?: string) {
 export function ResultCard({ module, def, row, searchId, back }: { module: ModuleId; def: ModuleDef<Q>; row: { item: OppItemRow; match: MatchResult | null; rank?: number }; searchId?: string; back: string }) {
   const { item, match } = row;
   const it = toNormalized(item);
-  const cols = def.columns.filter((c) => c.inTable);
+  const cols = columnsFor(def, def.columns, [it]).filter((c) => c.inTable);
   const flags = match ? [...(match.excluded ? [match.excluded] : []), ...match.flags] : [];
   const href = detailHref(module, item.id, searchId);
   return (
@@ -229,7 +229,7 @@ export function ResultCard({ module, def, row, searchId, back }: { module: Modul
 }
 
 export function ResultsTable({ module, def, rows, searchId }: { module: ModuleId; def: ModuleDef<Q>; rows: ResultRow[]; searchId?: string }) {
-  const cols = def.columns.filter((c) => c.inTable);
+  const cols = columnsFor(def, def.columns, rows.map((r) => toNormalized(r.item))).filter((c) => c.inTable);
   return (
     <div className="table-wrap">
       <table>

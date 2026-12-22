@@ -4,14 +4,25 @@ Opportunity Desk is a discovery product with four modules, served at `/opportuni
 
 | Module | Route | Demo sources | Live sources |
 |---|---|---|---|
-| Tenders & RFPs | `/opportunities/tenders` | Demo Public Notice Portal, Demo Regional Tender Bulletin | **Find a Tender (UK)** — working |
-| Sponsors | `/opportunities/sponsors` | Demo Brand Directory, Demo Partnerships Index | none yet |
-| Suppliers | `/opportunities/suppliers` | Demo Supplier Directory, Demo Trade Fair Catalogue | none yet |
-| Locations (expansion) | `/opportunities/expansion` | Demo Statistics Office, Demo Business Register | none yet |
+| Tenders & RFPs | `/opportunities/tenders` | Demo Public Notice Portal, Demo Regional Tender Bulletin | **Find a Tender**, **Contracts Finder** (UK) |
+| Sponsors (Frameworks in the SF Technical edition) | `/opportunities/sponsors` | Demo Brand Directory, Demo Partnerships Index | **Public frameworks (UK)**, SF Technical edition |
+| Suppliers | `/opportunities/suppliers` | Demo Supplier Directory, Demo Trade Fair Catalogue | **Public contract winners (UK)** |
+| Locations (expansion) | `/opportunities/expansion` | Demo Statistics Office, Demo Business Register | **UK districts** (ONS / Nomis) |
 
 Each module has search with filters, progress and loading states, ranked results (cards or table, plus a
 map for locations), a detail page with field-level evidence, saving, named lists, notes, statuses,
-comparison (2–6 items), and CSV export. The app researches only: it never submits bids, sends
+comparison (2–6 items), and CSV export. Around them:
+
+| Page | What it does | Code |
+|---|---|---|
+| `/opportunities/watches` | Tender searches checked after every sync; counts what is new | `watches.ts`, `watch-matching.ts` |
+| `/opportunities/market` | Buyers, winners, contracts ending soon, announced tenders | `market.ts`, `core/…/market.ts` |
+| `/opportunities/site-check` | Flood warnings, planning designations and district figures for a postcode | `site.ts`, `sources/…/site-check.ts` |
+| `/opportunities/library` | Reusable company records with expiry dates | `library.ts`, `core/…/library.ts` |
+| `/opportunities/tenders/[id]/response` | Written response by section, `.md` download | `response.ts` |
+| `/opportunities/results` | Win rate and lessons from recorded outcomes | `outcome.ts`, `core/…/outcomes.ts` |
+
+The app researches only: it never submits bids, sends
 outreach or contacts anyone.
 
 ## Run it
@@ -29,6 +40,7 @@ src/core/opportunities/         pure logic, no I/O
   types.ts                      Field / Evidence / NormalizedItem / MatchResult
   fields.ts                     known / unknown / conflict, evidence merging, completeness
   dates.ts  money.ts            deterministic deadline and amount parsing (original wording kept)
+  readiness.ts  ics.ts          bid readiness steps; calendar file for deadlines
   scoring.ts                    weighted aggregation, min–max normalisation, coverage
   dedup.ts                      provider-independent identity and merging
   modules/{tenders,sponsors,suppliers,expansion}.ts   query schema, filters, ranking, columns, statuses
@@ -43,6 +55,10 @@ src/services/opportunities/     workspace-scoped persistence
   search.ts                     orchestration: validate → limits → providers → dedupe → filter → rank → store
   items.ts                      saved items, statuses, notes, lists, enrichment
   export.ts  profile.ts  usage.ts
+  board.ts                      bid board, one-tender readiness, calendar entries (two queries for any number of tenders)
+  decision.ts                   go / no-go: people only, stored per tender with reason and time
+  sync.ts  background.ts        background reading of notices and awards, in resumable slices
+  tender-index.ts               memory of open live notices (`live_tenders`), shared by the deployment
 src/app/opportunities/          pages, server actions, export route
 src/components/opportunities/   shared UI (also previewed at /design)
 src/brand/                      brand tokens and editable copy
@@ -106,7 +122,11 @@ The layers are separate on purpose:
 - **It does not use `stages=tender`.** In this review that filter returned only older-regime notices (legal basis
   `32014L0024`/`32014L0025`) and silently left out Procurement Act 2023 notices (`2023/54`) — 15 of 141 tender
   releases over two days. The official docs describe `stages` only as “stage of the contracting process”.
-- **Not covered:** tenders published before the window and not updated since; notices only on Contracts Finder or
+- **Remembered notices:** open tenders found by any live search are kept in `live_tenders` until their deadline passes
+  (45 days when none was published). Later searches add up to 1,500 of them, apply updates, and drop notices whose
+  newest release is an award, contract or cancellation. A remembered notice is shown as it stood when last read; if it
+  was awarded in a period no search read, it can still appear until its deadline. If the table is missing, the search still works.
+- **Not covered:** tenders no search has read (published before the first search and not updated since); notices only on Contracts Finder or
   devolved portals (Public Contracts Scotland, Sell2Wales, eTendersNI); private-sector RFPs; other countries.
   Procurement Act notices marked “below threshold” *are* published on Find a Tender and are included.
 - **Measured on 9 Oct 2026** (real API, default settings): the whole 3-day window was 1,368 releases in 14 pages,
@@ -115,11 +135,34 @@ The layers are separate on purpose:
   next to results (including when there are none), and on the Sources page. An empty live result says it is not
   evidence that no relevant tenders exist.
 - Pages are cached for 30 minutes (shared `source_cache` table). Switch off with `OPP_LIVE_FIND_A_TENDER=off`.
-- **Broader coverage needs** a background sync rather than read-at-search-time: a scheduled job (e.g. a Cloudflare
-  Cron Trigger) that pages the API with `updatedFrom` incrementally and keeps a local index of open notices,
-  so every search covers *all* currently open tenders; plus Contracts Finder (legacy below-threshold, rate-limited)
-  and devolved portals where they publish OCDS, then TED (EU) and SAM.gov (US) behind their own terms/keys.
-  See `docs/LIVE-DATA-PLAN.md`.
+
+### Background sync — Find a Tender and Contracts Finder
+
+`worker.ts` runs `backgroundRound()` every 30 minutes (`wrangler.jsonc`); **Sources → Sync now** runs the same thing.
+
+- Each run reads the newest notices first, then a slice further back, until `OPP_HISTORY_DAYS` (default 90) is covered.
+  Contracts Finder goes back at most 30 days, because it refuses frequent requests. Progress is stored in `source_sync`
+  and shown on the Sources page; a failed run keeps what was read and shows the error.
+- Stored: open and planned notices (`live_tenders`), contract awards by supplier (`contract_awards`, 400 days), and the
+  newest state of each process (`notice_processes`), so an older release never overwrites a newer one.
+- After reading, every watch is recounted. A notice counts as new when it was first read after the watch was last marked
+  as seen and was published no more than two days before that, so back-filled history is not reported as new.
+- Files loaded by the schedule must not import `server-only` modules (`items.ts`, `search.ts`, `request.ts`):
+  the Worker would fail to start.
+- Processor time: a run parses several megabytes of JSON. The Workers Free plan's 10 ms per run is not enough.
+
+**How award figures are counted.** Values are summed only for ordinary contracts in pounds with one supplier. Framework
+ceilings, shared values and missing values are left out and the page says how many. Amounts under £100 are treated as not
+published. Awards say who won, never who else bid or how good the work was.
+
+**Not covered:** devolved portals (Public Contracts Scotland, Sell2Wales, eTendersNI), private-sector work, other countries.
+
+### UK districts and site check
+
+Districts use Nomis (population, pay, business counts) and ONS boundary centroids, cached for a day. The site check
+asks postcodes.io, the Environment Agency and planning.data.gov.uk about the centre of one postcode, cached for an hour.
+Designations and warnings cover England only, and some councils have not published theirs; both limits are shown on the
+page. A service that fails is shown as a gap, never as “nothing found”.
 
 ### Planned (need credentials or a data-provider decision)
 
@@ -127,13 +170,12 @@ Listed in `src/sources/opportunities/registry.ts` and on the **Sources** page:
 
 | Module | Source | Needs |
 |---|---|---|
-| Tenders | Contracts Finder (UK, below threshold) | Keyless but rate-limited to a few requests/minute; add once a background queue is acceptable |
+| Tenders | Public Contracts Scotland, Sell2Wales | Their servers refused a secure connection from the build machine; test from the deployed app |
 | Tenders | SAM.gov (US federal) | Free `SAM_GOV_API_KEY` + terms |
 | Tenders | TED (EU) | Decision on API v3 usage and reuse terms |
-| Sponsors | Company/brand data | A licensed business-data provider |
-| Suppliers | Supplier directories, certifier registers | A licensed supplier-data provider; each certifier's register terms |
+| Suppliers | Companies House | Free API key; confirms company status and accounts |
+| Suppliers | Certifier registers | Each certifier's terms |
 | Locations | US Census ACS + County Business Patterns | Free `CENSUS_API_KEY` (the API now refuses keyless requests) |
-| Locations | UK ONS / Nomis | Dataset and geography choice (LSOA/MSOA) and centroids |
 
 ### Adding a provider
 
@@ -206,6 +248,7 @@ run **one deployment and one database per customer**:
   demo/live separation, lists/status/notes/export, human-only statuses, workspace isolation, network
   safety, Find a Tender normalisation and caching, AI output guard), and `tests/auth.test.ts` (owner from
   environment, password reset by env change, members, session revocation, forged tokens, throttling).
+- `tests/market-and-bids.test.ts`: sync, award figures, watches, library, response, outcomes, site check and MCP tools.
 - Browser walkthrough (Playwright, desktop 1360px and mobile 390px): all four modules searched, detail
   pages, save, lists, notes, status, comparison, partial and failed states, live tender search, CSV export,
   brand previews, keyboard skip link, no horizontal overflow on mobile. Screenshots: `docs/review/`.

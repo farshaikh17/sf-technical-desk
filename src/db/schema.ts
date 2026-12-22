@@ -6,7 +6,7 @@
  * one organisation; its team shares the "default" workspace.
  */
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 /** ISO-8601 UTC timestamp text, matching what the app writes (new Date().toISOString()). */
 const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
@@ -87,6 +87,98 @@ export const sourceCache = sqliteTable("source_cache", {
   key: text("key").primaryKey(),
   fetchedAt: text("fetched_at").notNull(),
   value: text("value", { mode: "json" }).$type<unknown>().notNull(),
+});
+
+/**
+ * Open live tenders seen by any search, so a later search also covers notices older than the window it
+ * reads. Public data only (like source_cache); removed when a notice moves on, is cancelled or closes.
+ */
+export const liveTenders = sqliteTable(
+  "live_tenders",
+  {
+    /** The record's identity (same as opp_items.dedup_key). */
+    key: text("key").primaryKey(),
+    provider: text("provider").notNull(),
+    /** Normalised record with its evidence. */
+    item: text("item", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    publishedAt: text("published_at"),
+    /** Last moment the deadline could fall, or a fixed time after publication when none was published. */
+    expiresAt: text("expires_at").notNull(),
+    seenAt: text("seen_at").notNull(),
+    /** When this app first read it; "new since last time" is measured from here. */
+    firstSeenAt: text("first_seen_at"),
+  },
+  (t) => [index("live_tenders_open").on(t.provider, t.expiresAt)],
+);
+
+/**
+ * Newest stage seen for each public contracting process, so reading older notices never brings back a
+ * tender that has since been awarded or cancelled.
+ */
+export const noticeProcesses = sqliteTable("notice_processes", {
+  ocid: text("ocid").primaryKey(),
+  stage: text("stage").notNull(),
+  releasedAt: text("released_at").notNull(),
+});
+
+/** Published contract awards, one row per award and supplier. Public data only; no contact people. */
+export const contractAwards = sqliteTable(
+  "contract_awards",
+  {
+    key: text("key").primaryKey(),
+    provider: text("provider").notNull(),
+    ocid: text("ocid").notNull(),
+    awardId: text("award_id").notNull(),
+    noticeUrl: text("notice_url").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    buyer: text("buyer").notNull(),
+    buyerKey: text("buyer_key").notNull(),
+    supplier: text("supplier").notNull(),
+    supplierKey: text("supplier_key").notNull(),
+    companyNumber: text("company_number"),
+    supplierPlace: text("supplier_place"),
+    supplierRegion: text("supplier_region"),
+    supplierUrl: text("supplier_url"),
+    /** "sme" or "large", as published. */
+    supplierScale: text("supplier_scale"),
+    /** Suppliers sharing this award; the value is for all of them together. */
+    supplierCount: integer("supplier_count").notNull(),
+    value: real("value"),
+    currency: text("currency"),
+    category: text("category"),
+    cpv: text("cpv", { mode: "json" }).$type<string[]>().notNull().default([]),
+    regions: text("regions", { mode: "json" }).$type<string[]>().notNull().default([]),
+    bids: integer("bids"),
+    framework: integer("framework", { mode: "boolean" }).notNull().default(false),
+    startsOn: text("starts_on"),
+    endsOn: text("ends_on"),
+    publishedAt: text("published_at").notNull(),
+    /** Lower-case text used to find matching work. */
+    search: text("search").notNull(),
+  },
+  (t) => [
+    index("contract_awards_buyer").on(t.buyerKey, t.publishedAt),
+    index("contract_awards_supplier").on(t.supplierKey, t.publishedAt),
+    index("contract_awards_published").on(t.publishedAt),
+    index("contract_awards_ends").on(t.endsOn),
+    index("contract_awards_ocid").on(t.ocid, t.awardId),
+  ],
+);
+
+/** How far each background source has been read, and how its last run went. */
+export const sourceSync = sqliteTable("source_sync", {
+  provider: text("provider").primaryKey(),
+  /** Everything between these two moments has been read. */
+  coveredFrom: text("covered_from").notNull(),
+  coveredTo: text("covered_to").notNull(),
+  sliceMinutes: integer("slice_minutes").notNull(),
+  releases: integer("releases").notNull().default(0),
+  lastRunAt: text("last_run_at"),
+  lastOkAt: text("last_ok_at"),
+  lastError: text("last_error"),
+  /** One run at a time. */
+  lockedUntil: text("locked_until"),
 });
 
 export type UserRow = typeof users.$inferSelect;
@@ -218,6 +310,51 @@ export const oppUsage = sqliteTable(
   (t) => [uniqueIndex("opp_usage_uq").on(t.workspaceId, t.bucket)],
 );
 
+/** A saved tender search that is checked against every notice the background sync reads. */
+export const oppWatches = sqliteTable(
+  "opp_watches",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspaceId(),
+    name: text("name").notNull(),
+    query: text("query", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    /** Notices first read after this moment are new. */
+    seenUntil: text("seen_until").notNull(),
+    /** Counted at the last check (after each sync). */
+    newCount: integer("new_count").notNull().default(0),
+    matchCount: integer("match_count").notNull().default(0),
+    checkedAt: text("checked_at"),
+    ...timestamps,
+  },
+  (t) => [index("opp_watches_ws").on(t.workspaceId, t.createdAt)],
+);
+
+/** What the company reuses in bids: certificates, insurance, policies, case studies and standard answers. */
+export const companyRecords = sqliteTable(
+  "company_records",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: workspaceId(),
+    kind: text("kind", { enum: ["certificate", "insurance", "policy", "case_study", "answer"] }).notNull(),
+    title: text("title").notNull(),
+    reference: text("reference"),
+    issuer: text("issuer"),
+    /** YYYY-MM-DD, when it stops being valid. */
+    expiresOn: text("expires_on"),
+    amount: real("amount"),
+    currency: text("currency"),
+    /** The text itself: a case study, a standard answer, or notes. */
+    body: text("body").notNull().default(""),
+    keywords: text("keywords", { mode: "json" }).$type<string[]>().notNull().default([]),
+    ...timestamps,
+  },
+  (t) => [index("company_records_ws").on(t.workspaceId, t.kind)],
+);
+
+export type ContractAwardRow = typeof contractAwards.$inferSelect;
+export type SourceSyncRow = typeof sourceSync.$inferSelect;
+export type OppWatchRow = typeof oppWatches.$inferSelect;
+export type CompanyRecordRow = typeof companyRecords.$inferSelect;
 export type OppSearchRow = typeof oppSearches.$inferSelect;
 export type OppItemRow = typeof oppItems.$inferSelect;
 export type OppListRow = typeof oppLists.$inferSelect;

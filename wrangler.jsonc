@@ -1,7 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "sf-technical-desk",
-  "main": ".open-next/worker.js",
+  // The built site plus the background sync (see worker.ts).
+  "main": "worker.ts",
   "compatibility_date": "2026-09-01",
   // global_fetch_strictly_public: outbound fetch() can never reach private or internal addresses.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -13,6 +14,8 @@
     "BRAND": "sf-technical",
     "OPP_LIVE_FIND_A_TENDER": "on"
   },
+  // Reads new public notices every 30 minutes. Until the history is complete each run also goes further back.
+  "triggers": { "crons": ["*/30 * * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

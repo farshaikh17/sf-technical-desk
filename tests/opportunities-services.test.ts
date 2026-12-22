@@ -135,11 +135,11 @@ describe("demo and live never mix", () => {
     expect((await searchResults(ctx, out.searchId))!.rows).toEqual([]);
   });
 
-  it("modules without a live source refuse live mode outright", async () => {
+  it("says that nothing has been read yet, rather than reporting no matches or using demo data", async () => {
     const ctx = await testCtx();
     const out = await runSearch(ctx, "suppliers", { mode: "live" }, { now: NOW });
-    expect(out.status).toBe("failed");
-    expect(out.error).toMatch(/No live data source is connected/);
+    expect(out).toMatchObject({ status: "partial", resultCount: 0 });
+    expect((await recentSearches(ctx, "suppliers"))[0].warnings.join(" ")).toMatch(/Nothing has been read yet/);
   });
 
   it("a provider that hands back records of the other mode has them dropped", async () => {

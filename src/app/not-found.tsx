@@ -7,7 +7,7 @@ export default function NotFound() {
       <p className="intro">The link may be old, or the item isn&apos;t in your workspace.</p>
       <div className="row">
         <Link className="button primary" href="/opportunities">
-          Go to Opportunities
+          Go to the workspace
         </Link>
         <Link className="button" href="/opportunities/saved">
           Saved & lists

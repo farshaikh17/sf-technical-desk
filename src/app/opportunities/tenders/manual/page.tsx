@@ -23,7 +23,7 @@ export default async function ManualIntakePage({
       <nav className="op-breadcrumb" aria-label="Breadcrumb">
         <Link href="/opportunities">Opportunities</Link>
         <span aria-hidden="true"> / </span>
-        <Link href="/opportunities/tenders">Tenders &amp; Contracts</Link>
+        <Link href="/opportunities/tenders">Tenders</Link>
         <span aria-hidden="true"> / </span>
         <span aria-current="page">Add tender manually</span>
       </nav>

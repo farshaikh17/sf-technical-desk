@@ -10,6 +10,7 @@ import { fmtWhen } from "@/components/format";
 import { checkDeadline, fmtDate } from "@/core/opportunities/dates";
 import { deadlineOf } from "@/core/opportunities/modules/tenders";
 import { completeness, sourcesOf, valueOf } from "@/core/opportunities/fields";
+import { fieldsShown, keyFieldsFor } from "@/core/opportunities/module";
 import { moduleDef } from "@/core/opportunities/modules";
 import { suggestedAngle, sponsorQuery } from "@/core/opportunities/modules/sponsors";
 import { EVIDENCE_LABELS, isModuleId, type MatchResult } from "@/core/opportunities/types";
@@ -17,6 +18,9 @@ import { getBoq } from "@/services/opportunities/boq";
 import { effectiveStatus, getChecklist } from "@/services/opportunities/checklist";
 import { getDocuments } from "@/services/opportunities/documents";
 import { getItem, listLists, listNotes, listsForItem, NotFoundError, toNormalized } from "@/services/opportunities/items";
+import { buyerHistory } from "@/services/opportunities/market";
+import { AwardsTable, orgHref, OrgRanking } from "@/components/opportunities/market";
+import { pounds } from "@/core/opportunities/market";
 import { getQuotes } from "@/services/opportunities/quotes";
 import { getSearch } from "@/services/opportunities/search";
 import { getCtx } from "@/services/request";
@@ -44,7 +48,7 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
   const match = row.lastMatch as unknown as MatchResult | null;
   const searchId = one(sp.search) ?? row.lastSearchId ?? undefined;
   const search = row.lastSearchId ? await getSearch(ctx, row.lastSearchId) : null;
-  const [notes, lists, inLists, checklist, docs, boq, quotes] = await Promise.all([
+  const [notes, lists, inLists, checklist, docs, boq, quotes, history] = await Promise.all([
     listNotes(ctx, id),
     listLists(ctx, module),
     listsForItem(ctx, id),
@@ -52,17 +56,18 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
     module === "tenders" ? getDocuments(ctx, id) : Promise.resolve([]),
     module === "tenders" ? getBoq(ctx, id) : Promise.resolve(null),
     module === "tenders" ? getQuotes(ctx, id) : Promise.resolve([]),
+    module === "tenders" ? buyerHistory(ctx.db, it) : Promise.resolve(null),
   ]);
   const isManual = row.provider === "manual-intake";
   const back = `/opportunities/${module}/${id}${searchId ? `?search=${searchId}` : ""}`;
   const providers = row.provider.split("+").map((p) => providerInfo(p));
-  const comp = completeness(it.fields, def.keyFields);
+  const comp = completeness(it.fields, keyFieldsFor(def, it));
   const ai = aiEnrichmentStatus();
   const enr = row.enrichment as { summary?: string; keyPoints?: string[]; caveats?: string[]; model?: string; generatedAt?: string } | null;
   const deadline = module === "tenders" ? deadlineOf(it) : null;
   const toTakePart = !!deadline && valueOf(it.fields.deadline) === null;
   const dl = module === "tenders" ? checkDeadline(deadline) : null;
-  const angle = module === "sponsors" && search ? suggestedAngle(it, sponsorQuery.parse(search.query)) : null;
+  const angle = module === "sponsors" && search && !it.fields.frameworkStage ? suggestedAngle(it, sponsorQuery.parse(search.query)) : null;
   const statusOptions = [{ value: "", label: "Not saved" }, ...def.statuses.map((s) => ({ value: s.id, label: s.label }))];
 
   return (
@@ -190,11 +195,36 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
               {t("detail.evidenceHelp")} Fields marked <span style={{ color: "var(--accent)" }}>●</span> are consequential: their original wording is kept next to any normalised value.
             </p>
             <dl className="op-fields">
-              {Object.keys(def.fieldLabels).map((k) => (
+              {fieldsShown(def, it).map((k) => (
                 <FieldRow key={k} def={def} k={k} field={it.fields[k]} />
               ))}
             </dl>
           </section>
+
+          {history && (
+            <section className="op-panel" aria-labelledby="buyer-h">
+              <div className="spread">
+                <h2 id="buyer-h" style={{ margin: 0 }}>
+                  How this buyer has bought before
+                </h2>
+                <Link href={orgHref("buyer", history.key)}>Full history</Link>
+              </div>
+              <p>
+                {history.name} published {history.awards} contract award{history.awards === 1 ? "" : "s"} in the period read
+                {history.figures.valued ? `, typically worth ${pounds(history.figures.medianValue)} (median of ${history.figures.valued})` : ""}
+                {history.figures.withBids ? `, with ${history.figures.medianBids} bid${history.figures.medianBids === 1 ? "" : "s"} each (median of ${history.figures.withBids})` : ""}.
+              </p>
+              <h3>{history.similar.length ? "Firms it appointed for this category" : "Firms it appointed, any kind of work"}</h3>
+              <OrgRanking side="supplier" orgs={history.suppliers.slice(0, 5)} empty="None published." />
+              {history.similar.length > 0 && (
+                <details style={{ marginTop: "var(--space-3)" }}>
+                  <summary>Its awards in this category ({history.similar.length})</summary>
+                  <AwardsTable rows={history.similar.slice(0, 20)} caption="Similar awards by this buyer" show="supplier" />
+                </details>
+              )}
+              <p className="muted small">From published awards only. Firms that won before may bid again, but nobody publishes who is bidding now.</p>
+            </section>
+          )}
 
           <section className={`op-panel${enr?.summary ? " op-ai" : ""}`} aria-labelledby="ai-h">
             <h2 id="ai-h">AI summary</h2>
@@ -313,10 +343,10 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
 
             {module === "tenders" && (
               <>
-                <h3>Requirements</h3>
+                <h3>Bid</h3>
                 <p className="small">
-                  <Link href={`/opportunities/tenders/${id}/checklist${searchId ? `?search=${searchId}` : ""}`}>
-                    Open requirements checklist →
+                  <Link href={`/opportunities/tenders/${id}/summary${searchId ? `?search=${searchId}` : ""}`}>
+                    Decide go / no-go and see the bid summary
                   </Link>
                 </p>
               </>

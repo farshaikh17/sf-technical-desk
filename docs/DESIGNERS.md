@@ -63,7 +63,8 @@ Keep text/background contrast at WCAG AA (4.5:1 for body text) in both palettes,
 | `AreaMap` | — | Schematic (no tiles). Can be replaced with a tile map; it only takes points. |
 | `EmptyState` | start, no matches, nothing saved | |
 | Loading | skeleton (`.op-skel`), search progress (`.op-progress`) | Respects `prefers-reduced-motion`. |
-| `WorkspaceTabs` | — | Horizontal scroll on narrow screens; current tab uses `aria-current`. |
+| `OrgRanking`, `AwardsTable` | buyer, supplier | Market views. Bars compare within one list only; suppliers sharing an award are named on one line. |
+| `WorkspaceTabs` | with or without a “new” badge | Wraps on wide screens. Horizontal scroll on narrow screens; current tab uses `aria-current`. |
 
 ## Content rules designers should keep
 

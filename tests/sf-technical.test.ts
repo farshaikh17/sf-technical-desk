@@ -27,8 +27,8 @@ describe("SF Technical brand and config", () => {
   it("provides copy overrides for the SF Technical brand", () => {
     const { t, mod } = copyFor(sfTechnicalBrand);
     expect(t("workspace.intro")).toContain("engineering and construction");
-    expect(mod("tenders", "name")).toBe("Tenders & Contracts");
-    expect(mod("suppliers", "name")).toBe("Supplier Quotations");
+    expect(mod("tenders", "name")).toBe("Tenders");
+    expect(mod("suppliers", "name")).toBe("Suppliers");
   });
 
   it("registers SF Technical demo providers and scopes demo tenders when BRAND=sf-technical", () => {

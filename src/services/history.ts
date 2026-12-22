@@ -4,7 +4,7 @@ import { actorLabel } from "@/core/types";
 import type { Ctx } from "./context";
 
 export interface HistoryEntry {
-  entityType: "setting" | "user" | "opportunity" | "opp_list" | "opp_search";
+  entityType: "setting" | "user" | "opportunity" | "opp_list" | "opp_search" | "opp_watch" | "company_record";
   entityId?: string | null;
   event: string;
   priorStatus?: string | null;

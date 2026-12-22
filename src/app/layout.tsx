@@ -36,12 +36,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Link href={session ? "/opportunities" : "/"} className="brand">
               {brand.productName}
             </Link>
-            <Link href="/showcase">Showcase</Link>
-            <Link href="/design">Design</Link>
+            <span className="spacer" />
             {session ? (
               <>
-                <span className="spacer" />
-                <Link href="/opportunities">Workspace</Link>
+                <Link href="/opportunities/profile">Company profile</Link>
+                <Link href="/opportunities/library">Library</Link>
+                <Link href="/opportunities/sources">Sources</Link>
                 <Link href="/opportunities/connect">MCP Connect</Link>
                 <Link href="/account">{session.user.role === "owner" ? "Account & team" : "Account"}</Link>
                 <form action={signOutAction}>
@@ -52,7 +52,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </>
             ) : (
               <>
-                <span className="spacer" />
                 <Link href="/login" className="button small primary">
                   Sign in
                 </Link>
@@ -72,6 +71,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               children
             )}
           </main>
+          <footer className="site-foot">
+            <Link href="/showcase">Showcase</Link>
+            {session && <Link href="/design">Design system</Link>}
+          </footer>
         </div>
       </body>
     </html>

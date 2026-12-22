@@ -49,8 +49,25 @@ export interface CertificationClaim {
   note?: string;
 }
 
+/** One published contract a firm was appointed to. */
+export interface WonWork {
+  title: string;
+  buyer: string;
+  date: string;
+  value: string;
+  url: string;
+  /** Categories and description, used for matching. */
+  about: string;
+}
+
 const FIELD_LABELS = {
   location: "Location",
+  companyNumber: "Companies House number",
+  size: "Size (as published)",
+  awardCount: "Public contracts won",
+  awardTotal: "Published value won",
+  wonWork: "Matching contracts",
+  publicBuyers: "Public buyers",
   country: "Country",
   supplierType: "Supplier type",
   products: "Products",
@@ -66,9 +83,37 @@ const FIELD_LABELS = {
   lastChecked: "Last checked",
 } as const;
 
+const FROM_AWARDS = ["companyNumber", "size", "awardCount", "awardTotal", "wonWork", "publicBuyers"] as const;
+
 export const SUPPLIER_KEY_FIELDS = ["location", "supplierType", "products", "capabilities", "moq", "leadTime", "pricing", "certifications", "privateLabel", "contactChannel"] as const;
 
 const certs = (it: NormalizedItem): CertificationClaim[] => (valueOf(it.fields.certifications as Field<CertificationClaim[]>) ?? []) as CertificationClaim[];
+
+const won = (it: NormalizedItem): WonWork[] => (valueOf(it.fields.wonWork as Field<WonWork[]>) ?? []) as WonWork[];
+const offering = (it: NormalizedItem) => joinText(it.title, valueOf(it.fields.products), valueOf(it.fields.capabilities), won(it).map((w) => [w.title, w.about]));
+
+/** A firm known from award notices: scored on what it has been appointed to do, not on what nobody published. */
+function rankFromAwards(it: NormalizedItem, q: SupplierQuery, ctx: RankContext): MatchResult {
+  const text = offering(it);
+  const wanted = [...phrases(q.product ?? ""), ...q.capabilities];
+  const work = phraseScore(text, wanted);
+  const n = Number(valueOf(it.fields.awardCount) ?? 0);
+  const where = joinText(valueOf(it.fields.location));
+  const last = won(it)[0];
+  const months = last ? (ctx.now.getTime() - Date.parse(last.date)) / (30.44 * 86_400_000) : null;
+  const buyers = ((valueOf(it.fields.publicBuyers) as string[] | null) ?? []).length;
+  const c: ScoreComponent[] = [
+    { key: "work", label: "Matching work won", weight: 40, score: work.score, detail: wanted.length ? `Appointed for: ${work.hits.join(", ") || "none"}` : "No work described" },
+    { key: "record", label: "Number of contracts", weight: 25, score: Math.min(1, Math.log2(n + 1) / 4), detail: `${n} published contract${n === 1 ? "" : "s"} in the period read (15 or more scores full marks)` },
+    { key: "recent", label: "Recent", weight: 15, score: months === null ? null : Math.max(0, 1 - Math.max(0, months) / 12), detail: last ? `Newest on ${fmtDate(last.date)}` : "Unknown" },
+    { key: "region", label: "Based in your region", weight: 20, score: q.region ? (where.trim() ? (phrases(q.region).some((x) => includesCi(where, x)) ? 1 : 0) : null) : null, detail: q.region ? where.trim() || "Location not published" : "No region given" },
+  ];
+  const reasons = [`Won ${n} public contract${n === 1 ? "" : "s"} for ${buyers === 1 ? "one buyer" : `${buyers}${buyers === 15 ? " or more" : ""} buyers`}${last ? `, most recently “${last.title.slice(0, 90)}” for ${last.buyer}` : ""}.`];
+  const flags = ["Winning a public contract isn't a check on quality, capacity or price: ask for references, insurance and a quotation."];
+  for (const w of q.certifications) flags.push(`${w}: not part of award notices — ask for the certificate.`);
+  if (q.supplierType !== "any" || q.maxMoq != null || q.privateLabel || q.customization) flags.push("Supplier type, minimum order and customisation aren't in award notices, so those filters weren't applied.");
+  return { ...aggregate(c), reasons, flags };
+}
 
 function moqOf(it: NormalizedItem): { worst: Moq | null; conflict: boolean } {
   const f = it.fields.moq as Field<Moq> | undefined;
@@ -86,6 +131,7 @@ function formatField(key: string, f: Field | undefined): string {
     return displayValue(f, (v) =>
       (v as CertificationClaim[]).map((c) => `${c.name} (${c.status === "independently_verified" ? "independently verified" : c.sourceUrl ? "claimed by supplier" : "claimed, no source"})`).join("; "),
     );
+  if (key === "wonWork") return displayValue(f, (v) => (v as WonWork[]).map((w) => `${w.title} (${w.buyer}, ${fmtDate(w.date)}, ${w.value})`).join("\n"));
   if (key === "privateLabel" || key === "customization") return displayValue(f, (v) => (v ? "Offered (claimed by supplier)" : "Not offered"));
   if (key === "lastChecked") return displayValue(f, (v) => fmtDate(String(v)));
   if (key === "contactChannel") return displayValue(f, (v) => `${(v as { label: string }).label}: ${(v as { value: string }).value}`);
@@ -112,7 +158,8 @@ export function certificationScore(claims: CertificationClaim[], wanted: string[
   return { score: per.reduce((s, v) => s + v, 0) / per.length, detail };
 }
 
-function rankOne(it: NormalizedItem, q: SupplierQuery, _ctx: RankContext): MatchResult {
+function rankOne(it: NormalizedItem, q: SupplierQuery, ctx: RankContext): MatchResult {
+  if (it.fields.wonWork) return rankFromAwards(it, q, ctx);
   const reasons: string[] = [];
   const flags: string[] = [];
   const c: ScoreComponent[] = [];
@@ -192,19 +239,31 @@ export const suppliers: ModuleDef<SupplierQuery> = {
     { id: "rejected", label: "Rejected", tone: "neutral" },
   ],
   fieldLabels: FIELD_LABELS,
+  optionalFields: FROM_AWARDS,
   keyFields: SUPPLIER_KEY_FIELDS,
   criticalFields: ["certifications", "moq", "pricing", "leadTime", "supplierType"],
-  columns: [col("location", true), col("supplierType", true), col("moq", true), col("certifications", true), col("leadTime"), col("pricing"), col("products"), col("capabilities"), col("privateLabel"), col("customization"), col("contactChannel"), col("website"), col("lastChecked")],
-  compareRows: [col("location"), col("supplierType"), col("products"), col("capabilities"), col("moq"), col("leadTime"), col("pricing"), col("certifications"), col("privateLabel"), col("customization"), col("contactChannel"), col("lastChecked")],
+  columns: [col("location", true), col("awardCount", true), col("awardTotal", true), col("size", true), col("publicBuyers", true), col("companyNumber"), col("wonWork"), col("supplierType", true), col("moq", true), col("certifications", true), col("leadTime"), col("pricing"), col("products"), col("capabilities"), col("privateLabel"), col("customization"), col("contactChannel"), col("website"), col("lastChecked")],
+  compareRows: [col("location"), col("companyNumber"), col("size"), col("awardCount"), col("awardTotal"), col("publicBuyers"), col("wonWork"), col("supplierType"), col("products"), col("capabilities"), col("moq"), col("leadTime"), col("pricing"), col("certifications"), col("privateLabel"), col("customization"), col("contactChannel"), col("lastChecked")],
   rank: (items, q, ctx) => items.map((it) => rankOne(it, q, ctx)),
   keep: (it, q) => {
     if (q.supplierType !== "any" && q.supplierType !== "unknown") {
       const t = valueOf(it.fields.supplierType);
       if (t && t !== "unknown" && t !== q.supplierType) return false;
     }
-    if (q.product && !phraseScore(joinText(it.title, valueOf(it.fields.products), valueOf(it.fields.capabilities)), phrases(q.product)).hits.length) return false;
+    if (q.product && !phraseScore(offering(it), phrases(q.product)).hits.length) return false;
     return true;
   },
   describeQuery: (q) => [q.product, q.region, q.supplierType !== "any" && q.supplierType, q.certifications.join(", ")].filter(Boolean).join(" · ") || "All suppliers",
   formatField,
+};
+
+/** The same module with the questions an engineering contractor asks. */
+export const engineeringSuppliers: ModuleDef<SupplierQuery> = {
+  ...suppliers,
+  filters: [
+    { name: "product", label: "Work, trade or material", type: "text", group: "What", placeholder: "e.g. groundworks, drainage, scaffolding", hint: "Comma-separated. Any one of them is enough to match.", wide: true },
+    { name: "capabilities", label: "Also able to do", type: "text", group: "What", placeholder: "e.g. CCTV surveys, traffic management" },
+    { name: "certifications", label: "Certifications", type: "text", group: "What", placeholder: "e.g. ISO 9001, CHAS", hint: "Live award data has no certificates; you will be reminded to ask." },
+    { name: "region", label: "Region or town", type: "text", group: "Where", placeholder: "e.g. Yorkshire, Wales, Leeds" },
+  ],
 };

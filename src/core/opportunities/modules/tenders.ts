@@ -49,6 +49,7 @@ const FIELD_LABELS = {
   noticeStatus: "Status according to the source",
   opportunityType: "Opportunity type",
   procedure: "Procedure",
+  framework: "Framework agreement",
   category: "Categories",
   geography: "Location / delivery area",
   summary: "Summary (published)",
@@ -115,6 +116,7 @@ export function requiredCertifications(text: string): string[] {
 
 function typeMatches(it: NormalizedItem, type: string): boolean | null {
   if (type === "any") return true;
+  if (type === "framework" && valueOf(it.fields.framework)) return true;
   const t = joinText(valueOf(it.fields.opportunityType), valueOf(it.fields.procedure), it.title).toLowerCase();
   if (!t.trim()) return null;
   const words: Record<string, RegExp> = {
@@ -249,8 +251,8 @@ export const tenders: ModuleDef<TenderQuery> = {
   id: "tenders",
   querySchema: tenderQuery as unknown as z.ZodType<TenderQuery>,
   filters: [
-    { name: "keywords", label: "Keywords", type: "text", group: "What", placeholder: "e.g. website redesign, accessibility audit", hint: "Comma-separated. Every word of a phrase must appear.", wide: true },
-    { name: "categories", label: "Service categories", type: "text", group: "What", placeholder: "e.g. IT services, consulting" },
+    { name: "keywords", label: "Keywords", type: "text", group: "What", placeholder: "e.g. drainage, road resurfacing", hint: "Comma-separated. Every word of a phrase must appear.", wide: true },
+    { name: "categories", label: "Service categories", type: "text", group: "What", placeholder: "e.g. civil engineering, surveys" },
     { name: "type", label: "Opportunity type", type: "select", group: "What", options: TENDER_TYPES },
     { name: "geography", label: "Geography", type: "text", group: "Where", placeholder: "e.g. Scotland, Yorkshire, UK" },
     { name: "buyer", label: "Buyer / issuing organisation", type: "text", group: "Where", placeholder: "e.g. council, NHS" },
@@ -267,6 +269,8 @@ export const tenders: ModuleDef<TenderQuery> = {
     { id: "reviewing", label: "Reviewing", tone: "info" },
     { id: "preparing", label: "Preparing", tone: "warn" },
     { id: "submitted", label: "Submitted (by you)", tone: "ok", humanAction: true },
+    { id: "won", label: "Won", tone: "ok", humanAction: true },
+    { id: "lost", label: "Not won", tone: "neutral", humanAction: true },
     { id: "dismissed", label: "Dismissed", tone: "neutral" },
   ],
   fieldLabels: FIELD_LABELS,
