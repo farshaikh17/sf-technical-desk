@@ -4,8 +4,10 @@ Researched 9 October 2026 against official provider pages (links inline). Prices
 re-check each before signing up. “Not verified” means the official page didn't confirm the point. Nothing was
 purchased, enabled or signed up for. **None of the modules is production-ready**; this is a plan.
 
-> **Status, December 2026:** the local index of open tenders now exists (`live_tenders`, filled by live searches).
-> The scheduled background sync that would fill it without anyone searching is not built.
+> **Status, December 2026:** built since this was written: the background sync (step 1), the tender index with Contracts
+> Finder (step 2), and UK areas at district level (part of step 3). Suppliers and frameworks use published contract awards,
+> which this plan had not considered. Companies House, certifier registers, US data and sponsor sources are not built.
+> See `docs/OPPORTUNITIES.md` for what each source covers.
 
 ## Principles that shape every module
 

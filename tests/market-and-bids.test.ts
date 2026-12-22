@@ -18,6 +18,7 @@ import { FEEDS, runSync, syncStates } from "@/services/opportunities/sync";
 import { syncNow } from "@/services/opportunities/background";
 import { createWatch, deleteWatch, getWatch, listWatches, markSeen, newMatchCount, openMatch, refreshWatches, watchMatches } from "@/services/opportunities/watches";
 import { ensureWorkspace, type Ctx } from "@/services/context";
+import { normalizeRelease } from "@/sources/opportunities/find-a-tender";
 import { checkSite } from "@/sources/opportunities/site-check";
 import { testCtx } from "./helpers";
 
@@ -64,6 +65,15 @@ const service = (releases: { date: string }[]) => async (url: string) => {
 const fts = FEEDS.filter((f) => f.awards);
 const sync = (ctx: Ctx, releases: { date: string }[], now = NOW) => runSync(ctx.db, { now, feeds: fts, getJson: service(releases) });
 
+describe("notice documents", () => {
+  it("names untitled files so they can be told apart", () => {
+    const r = tender("t1", "Drainage renewal");
+    const documents = [{ id: "A-1", documentType: "biddingDocuments", url: "https://example.com/1", format: "application/pdf" }, { title: "Drawings", url: "https://example.com/2" }];
+    const it = normalizeRelease({ ...r, tender: { ...r.tender, documents } }, NOW);
+    expect(it.links.filter((l) => l.kind === "attachment").map((l) => l.label)).toEqual(["Bidding documents A-1 (PDF)", "Drawings"]);
+  });
+});
+
 describe("background sync and market", () => {
   it("stores open notices and awards once, and says how far it has read", async () => {
     const ctx = await testCtx();
@@ -89,7 +99,7 @@ describe("background sync and market", () => {
 
   it("counts awards and values without inventing the missing ones", async () => {
     const ctx = await testCtx();
-    await sync(ctx, [award("1", "Pipeworks Ltd", 100_000), award("2", "Pipeworks Ltd", 300_000), award("3", "Other Civils Ltd", null)]);
+    await sync(ctx, [award("1", "Pipeworks Ltd", 100_000), award("2", "Pipeworks Ltd (1, 2)", 300_000), award("3", "Other Civils Ltd", null)]);
     const m = await getMarket(ctx.db, { phrases: ["drainage"] }, NOW);
     expect(m.figures).toMatchObject({ awards: 3, buyers: 1, suppliers: 2, valued: 2, medianValue: 200_000 });
     expect(m.suppliers[0]).toMatchObject({ name: "Pipeworks Ltd", awards: 2, value: 400_000 });

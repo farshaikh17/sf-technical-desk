@@ -75,8 +75,8 @@ export default async function OrgPage({ params }: { params: Promise<{ side: stri
       </div>
       <section className="op-section" aria-labelledby="awards-h">
         <h2 id="awards-h">Contracts</h2>
-        <AwardsTable rows={(side === "buyer" ? rows : org.rows).slice(0, 100)} caption={`Contracts of ${org.name}`} show={other} />
-        {(side === "buyer" ? rows : org.rows).length > 100 && <p className="muted small">The newest 100 are shown.</p>}
+        <AwardsTable rows={(side === "buyer" ? rows : org.rows)} max={100} caption={`Contracts of ${org.name}`} show={other} />
+        {(side === "buyer" ? rows : org.rows).length > 100 && <p className="muted small">Up to 100 of the newest are shown.</p>}
       </section>
       <p className="muted small">{coverageText(covered)} The figures say nothing about quality of work.</p>
     </>

@@ -65,7 +65,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Sear
                           <strong>{r.title}</strong>
                           {v && <Chip tone={v[1]}>{v[0]}</Chip>}
                         </div>
-                        {line !== r.title && <div className="muted small">{line.slice(r.title.length + 2)}</div>}
+                        {line !== r.title && <div className="muted small">{line.charAt(r.title.length + 2).toUpperCase() + line.slice(r.title.length + 3)}</div>}
                         {r.body && <p className="op-clamp">{r.body}</p>}
                         <div className="row">
                           <Link className="small" href={`/opportunities/library?edit=${r.id}#form`}>

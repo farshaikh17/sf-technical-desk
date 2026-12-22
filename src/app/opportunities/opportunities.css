@@ -246,9 +246,11 @@
 .op-summary > .op-panel, .op-summary > .op-two { margin-top: var(--space-3); }
 .op-summary .op-panel + .op-panel { margin-top: var(--space-3); }
 .op-two { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); align-items: start; }
-.op-summary .op-two .op-panel + .op-panel { margin-top: 0; }
+.op-two > .op-panel + .op-panel, .op-summary .op-two .op-panel + .op-panel { margin-top: 0; }
 .op-line { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
-.op-line > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.op-line > :first-child { min-width: 0; margin-top: 0; overflow-wrap: anywhere; }
+.op-line > .num { white-space: nowrap; }
+dl.op-kv-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .op-line .op-chip { flex: none; }
 dl.kv.num dd { text-align: right; font-variant-numeric: tabular-nums; }
 .print-only { display: none; }

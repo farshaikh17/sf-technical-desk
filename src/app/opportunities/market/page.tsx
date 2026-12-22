@@ -81,13 +81,14 @@ export default async function MarketPage({ searchParams }: { searchParams: Searc
           <section className="op-section" aria-labelledby="ending-h">
             <h2 id="ending-h">Contracts ending in the next 18 months</h2>
             <p className="muted small">These may be let again. The date is the published end date, and any extension would move it.</p>
-            {m.ending.length ? <AwardsTable rows={m.ending.slice(0, 30)} caption="Contracts ending soon" ends /> : <p className="muted">None with a published end date in that period.</p>}
+            {m.ending.length ? <AwardsTable rows={m.ending} max={30} caption="Contracts ending soon" ends /> : <p className="muted">None with a published end date in that period.</p>}
             {m.ending.length > 30 && <p className="muted small">The first 30 are shown. Add a region or narrower words to see others.</p>}
           </section>
           <section className="op-section" aria-labelledby="planned-h">
             <h2 id="planned-h">Announced, not open yet</h2>
             {m.planned.length ? (
-              <ul className="plain op-panel">
+              <div className="op-panel">
+              <ul className="plain">
                 {m.planned.slice(0, 15).map((p) => (
                   <li key={p.key}>
                     {p.sourceUrl ? <ExtLink href={p.sourceUrl}>{p.title}</ExtLink> : p.title}
@@ -97,6 +98,7 @@ export default async function MarketPage({ searchParams }: { searchParams: Searc
                   </li>
                 ))}
               </ul>
+              </div>
             ) : (
               <p className="muted">No planning notice matches.</p>
             )}
@@ -105,7 +107,7 @@ export default async function MarketPage({ searchParams }: { searchParams: Searc
           {m.recent.length > 0 && (
             <section className="op-section" aria-labelledby="recent-h">
               <h2 id="recent-h">Latest awards</h2>
-              <AwardsTable rows={m.recent.slice(0, 25)} caption="Latest awards" />
+              <AwardsTable rows={m.recent} max={25} caption="Latest awards" />
             </section>
           )}
           <Banner tone="info" title="How to read this">

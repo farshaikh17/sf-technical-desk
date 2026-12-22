@@ -20,6 +20,9 @@ import { LiveCoverage } from "@/components/opportunities/ui";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
+/** Results shown before "Show all". */
+const PAGE = 50;
+
 export default async function ModulePage({ params, searchParams }: { params: Promise<{ module: string }>; searchParams: SearchParams }) {
   const { module } = await params;
   if (!isModuleId(module)) notFound();
@@ -32,6 +35,7 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
   const result = searchId ? await searchResults(ctx, searchId) : null;
   const search = result && result.search.module === module ? result.search : null;
   const rows = search ? result!.rows : [];
+  const shown = one(sp.show) === "all" ? rows : rows.slice(0, PAGE);
   const live = liveAvailability(module);
   const liveScope = providersFor(module, "live")
     .map((p) => p.coverage?.())
@@ -146,7 +150,7 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
                       <ResultsTable module={module} def={def} rows={rows} searchId={search.id} />
                       <h3>Areas, best first</h3>
                       <ol className="op-results">
-                        {rows.map((r) => (
+                        {shown.map((r) => (
                           <ResultCard key={r.item.id} module={module} def={def} row={r} searchId={search.id} back={back} />
                         ))}
                       </ol>
@@ -155,10 +159,15 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
                     <ResultsTable module={module} def={def} rows={rows} searchId={search.id} />
                   ) : (
                     <ol className="op-results">
-                      {rows.map((r) => (
+                      {shown.map((r) => (
                         <ResultCard key={r.item.id} module={module} def={def} row={r} searchId={search.id} back={back} />
                       ))}
                     </ol>
+                  )}
+                  {shown.length < rows.length && (view !== "table" || module === "expansion") && (
+                    <p>
+                      The best {PAGE} are shown. <Link href={`${viewHref(view)}&show=all`}>Show all {rows.length}</Link>
+                    </p>
                   )}
                 </>
               )}

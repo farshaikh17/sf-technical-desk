@@ -142,7 +142,8 @@ export default async function ResultsPage({ searchParams }: { searchParams: Sear
           {lessons.length > 0 && (
             <section className="op-section" aria-labelledby="lessons-h">
               <h2 id="lessons-h">Feedback and lessons</h2>
-              <ul className="plain op-panel">
+              <div className="op-panel">
+              <ul className="plain">
                 {lessons.map((e) => (
                   <li key={e.item.id}>
                     <Link href={`/opportunities/tenders/${e.item.id}/summary`}>{e.item.title}</Link> <span className="muted small">{e.outcome!.result === "won" ? "Won" : "Not won"}</span>
@@ -150,6 +151,7 @@ export default async function ResultsPage({ searchParams }: { searchParams: Sear
                   </li>
                 ))}
               </ul>
+              </div>
             </section>
           )}
         </>

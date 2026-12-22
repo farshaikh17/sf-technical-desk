@@ -60,7 +60,7 @@ export default async function QuotesPage({
     <div style={{ maxWidth: "1060px" }}>
       <Flash sp={sp} />
       <p className="small muted" style={{ margin: 0 }}>
-        <Link href="/opportunities/tenders">Tenders &amp; Contracts</Link> /{" "}
+        <Link href="/opportunities/tenders">Tenders</Link> /{" "}
         <Link href={detailHref}>{row.title.slice(0, 60)}{row.title.length > 60 ? "…" : ""}</Link> /{" "}
         <span aria-current="page">Supplier Quotes</span>
       </p>

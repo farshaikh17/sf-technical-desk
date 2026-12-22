@@ -109,7 +109,7 @@ export default async function SiteCheckPage({ searchParams }: { searchParams: Se
             {district && (
               <section className="op-panel" aria-labelledby="dist-h">
                 <h2 id="dist-h">{district.title} district</h2>
-                <dl className="kv">
+                <dl className="kv op-kv-even">
                   {fieldsShown(def, district)
                     .filter((k) => FACTS.includes(k))
                     .map((k) => (

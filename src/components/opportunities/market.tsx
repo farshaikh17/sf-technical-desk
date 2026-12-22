@@ -7,7 +7,16 @@ import { Chip, ExtLink } from "./ui";
 
 export const orgHref = (side: "buyer" | "supplier", key: string) => `/opportunities/market/${side}/${encodeURIComponent(key)}`;
 
-export function AwardsTable({ rows, caption, show = "both", ends = false }: { rows: ContractAwardRow[]; caption: string; show?: "both" | "buyer" | "supplier"; ends?: boolean }) {
+export function AwardsTable({ rows, caption, show = "both", ends = false, max }: { max?: number; rows: ContractAwardRow[]; caption: string; show?: "both" | "buyer" | "supplier"; ends?: boolean }) {
+  // One line per award: suppliers sharing it are named together.
+  const seen = new Map<string, { first: ContractAwardRow; suppliers: ContractAwardRow[] }>();
+  for (const r of rows) {
+    const id = show === "buyer" ? r.key : `${r.ocid}|${r.awardId}`;
+    const g = seen.get(id);
+    if (g) g.suppliers.push(r);
+    else seen.set(id, { first: r, suppliers: [r] });
+  }
+  const awards = [...seen.values()].slice(0, max);
   return (
     <div className="table-wrap">
       <table>
@@ -22,7 +31,7 @@ export function AwardsTable({ rows, caption, show = "both", ends = false }: { ro
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
+          {awards.map(({ first: r, suppliers }) => (
             <tr key={r.key}>
               <td className="wrap">
                 <ExtLink href={r.noticeUrl}>{r.title}</ExtLink> {r.framework && <Chip tone="info">Framework</Chip>}
@@ -34,7 +43,13 @@ export function AwardsTable({ rows, caption, show = "both", ends = false }: { ro
               )}
               {show !== "buyer" && (
                 <td className="wrap">
-                  <Link href={orgHref("supplier", r.supplierKey)}>{r.supplier}</Link>
+                  {suppliers.slice(0, 3).map((s, i) => (
+                    <span key={s.key}>
+                      {i > 0 && ", "}
+                      <Link href={orgHref("supplier", s.supplierKey)}>{s.supplier}</Link>
+                    </span>
+                  ))}
+                  {Math.max(r.supplierCount, suppliers.length) > 3 && <span className="muted"> and {Math.max(r.supplierCount, suppliers.length) - 3} more</span>}
                 </td>
               )}
               <td>{r.value === null ? <span className="op-unknown">Not published</span> : awardValue(r)}</td>

@@ -161,7 +161,7 @@ export const Release = z
         submissionMethodDetails: z.string().nullish(),
         eligibilityCriteria: z.string().nullish(),
         selectionCriteria: Selection.nullish(),
-        documents: z.array(z.object({ documentType: z.string().nullish(), title: z.string().nullish(), url: z.string().nullish() }).partial()).nullish(),
+        documents: z.array(z.object({ id: z.union([z.string(), z.number()]).nullish(), format: z.string().nullish(), documentType: z.string().nullish(), title: z.string().nullish(), url: z.string().nullish() }).partial()).nullish(),
       })
       .partial()
       .nullish()
@@ -270,7 +270,7 @@ export function normalizeRelease(r: ReleaseT, now: Date, source: ReleaseSource =
   const submission = uniq([...(t.submissionMethod ?? []).map((s) => s.replace(/([a-z])([A-Z])/g, "$1 $2")), t.submissionMethodDetails]).join(" — ");
   const links: Link[] = [
     { label: `Original notice on ${source.name}`, url: noticeUrl, kind: "notice" },
-    ...docs.map((d) => ({ label: d.title ?? d.documentType ?? "Document", url: d.url!, kind: "attachment" as const })),
+    ...docs.map((d) => ({ label: docLabel(d), url: d.url!, kind: "attachment" as const })),
     ...(t.submissionMethodDetails && /^https?:\/\//i.test(t.submissionMethodDetails) ? [{ label: "Submission portal", url: t.submissionMethodDetails, kind: "submission" as const }] : []),
   ];
   return {
@@ -309,9 +309,17 @@ export function normalizeRelease(r: ReleaseT, now: Date, source: ReleaseSource =
       contractPeriod: period.length ? known(period, ev(period.join("\n"))) : unknown("Not stated"),
       requiredDocuments: unknown("Not listed in the notice data — usually in the tender pack"),
       submissionMethod: submission ? known(submission, ev(submission)) : unknown("Not stated"),
-      attachments: docs.length ? known(docs.map((d) => d.title ?? d.documentType ?? d.url!), ev(docs.map((d) => d.url).join("\n"), "Notice documents")) : unknown("No documents linked in the notice data"),
+      attachments: docs.length ? known(docs.map(docLabel), ev(docs.map((d) => d.url).join("\n"), "Notice documents")) : unknown("No documents linked in the notice data"),
     },
   };
+}
+
+/** Notices often leave the title out, so name a file by its type, number and format: "Bidding documents A-27275 (PDF)". */
+function docLabel(d: { id?: string | number | null; title?: string | null; documentType?: string | null; format?: string | null }): string {
+  if (d.title?.trim()) return d.title.trim();
+  const type = (d.documentType ?? "document").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  const format = /pdf/i.test(d.format ?? "") ? "PDF" : /word/i.test(d.format ?? "") ? "Word" : /sheet|excel/i.test(d.format ?? "") ? "Excel" : /zip/i.test(d.format ?? "") ? "ZIP" : null;
+  return `${type.charAt(0).toUpperCase()}${type.slice(1)}${d.id ? ` ${d.id}` : ""}${format ? ` (${format})` : ""}`;
 }
 
 /** Start of the update window, in whole hours (keeps the cache key stable within an hour). */

@@ -119,7 +119,8 @@ export function awardsOf(raw: unknown, provider: string, noticeUrl: (id: string)
     for (const s of suppliers) {
       const party = r.parties?.find((p) => (s.id ? p.id === s.id : p.name === s.name));
       const number = /^GB-COH-(\w+)$/.exec(s.id ?? "")?.[1] ?? (party?.identifier?.scheme === "GB-COH" ? (party.identifier.id ?? null) : null);
-      const name = s.name!.trim();
+      // Buyers sometimes add the lot numbers to the name: "Example Ltd (1, 2, 3)".
+      const name = s.name!.trim().replace(/\s*\(\d{1,2}(\s*,\s*\d{1,2})*\)$/, "");
       const url = party?.details?.url?.trim();
       const supplierKey = number ? `coh:${number.toUpperCase()}` : `name:${orgKey(name)}`;
       out.rows.push({

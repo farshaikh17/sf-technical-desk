@@ -148,7 +148,7 @@ export async function ShowcaseView({ signedIn }: { signedIn: boolean }) {
         <div className="tiles">
           <div className="tile checking">
             <div className="t">1. Find</div>
-            <div className="d">Search UK public notices from Find a Tender, or log a tender that arrived by email or PDF.</div>
+            <div className="d">Watch UK public notices for your kind of work, or log a tender that arrived by email or PDF.</div>
           </div>
           <div className="tile hold">
             <div className="t">2. Check</div>
@@ -160,7 +160,7 @@ export async function ShowcaseView({ signedIn }: { signedIn: boolean }) {
           </div>
           <div className="tile review">
             <div className="t">4. Prepare</div>
-            <div className="d">Requirements, documents, pricing and supplier quotes in one place, with the next action on the bid board.</div>
+            <div className="d">Requirements, documents, pricing, quotes and the written response in one place, with the next action on the bid board.</div>
           </div>
         </div>
       </section>
@@ -242,6 +242,28 @@ export async function ShowcaseView({ signedIn }: { signedIn: boolean }) {
             <div className="d">
               Compare quotes in the same currency and apply the chosen rate to your BOQ.
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 style={{ marginTop: 0 }}>Around every bid</h2>
+        <div className="tiles">
+          <div className="tile checking">
+            <div className="t">Market</div>
+            <div className="d">See who buys your kind of work, who wins it, and which contracts end soon, from published awards.</div>
+          </div>
+          <div className="tile hold">
+            <div className="t">Suppliers and frameworks</div>
+            <div className="d">Find firms by the public contracts they have won, and frameworks you could still join.</div>
+          </div>
+          <div className="tile ready">
+            <div className="t">Company library</div>
+            <div className="d">Keep certificates, insurance and case studies once, and use them as evidence in every bid.</div>
+          </div>
+          <div className="tile review">
+            <div className="t">Bid results</div>
+            <div className="d">Record what you won and lost, and why, to see your win rate and what to change.</div>
           </div>
         </div>
       </section>

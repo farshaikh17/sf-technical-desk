@@ -77,7 +77,7 @@ export default async function ChecklistPage({
     <div style={{ maxWidth: "960px" }}>
       <Flash sp={sp} />
       <p className="small muted" style={{ margin: 0 }}>
-        <Link href="/opportunities/tenders">Tenders &amp; Contracts</Link> /{" "}
+        <Link href="/opportunities/tenders">Tenders</Link> /{" "}
         <Link href={detailHref}>{row.title.slice(0, 60)}{row.title.length > 60 ? "…" : ""}</Link> /{" "}
         <span aria-current="page">Requirements checklist</span>
       </p>
