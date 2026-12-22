@@ -14,9 +14,12 @@ import { getBoq } from "@/services/opportunities/boq";
 import { CHECKLIST_STATUSES, effectiveStatus, getChecklist } from "@/services/opportunities/checklist";
 import { getDocuments } from "@/services/opportunities/documents";
 import { getItem, NotFoundError, toNormalized } from "@/services/opportunities/items";
+import { listRecords } from "@/services/opportunities/library";
+import { suggestRecords, usable, validity } from "@/core/opportunities/library";
+import { deadlineOf } from "@/core/opportunities/modules/tenders";
 import { getQuotes } from "@/services/opportunities/quotes";
 import { getCtx } from "@/services/request";
-import { checklistAddAction, checklistDeleteAction, checklistImportAction, checklistUpdateAction } from "../../../actions";
+import { checklistAddAction, checklistDeleteAction, checklistImportAction, checklistUpdateAction, checklistUseRecordAction } from "../../../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -43,12 +46,15 @@ export default async function ChecklistPage({
   if (row.module !== module) notFound();
 
   const it = toNormalized(row);
-  const [checklist, docs, boq, quotes] = await Promise.all([
+  const [checklist, docs, boq, quotes, records] = await Promise.all([
     getChecklist(ctx, id),
     getDocuments(ctx, id),
     getBoq(ctx, id),
     getQuotes(ctx, id),
+    listRecords(ctx),
   ]);
+  const today = new Date().toISOString().slice(0, 10);
+  const closes = (module === "tenders" ? deadlineOf(it)?.date : null) ?? null;
 
   const metCount = checklist.filter((c) => {
     const st = effectiveStatus(c);
@@ -111,6 +117,7 @@ export default async function ChecklistPage({
             {checklist.map((item) => {
               const st = effectiveStatus(item);
               const meta = CHECKLIST_STATUSES.find((s) => s.id === st) ?? CHECKLIST_STATUSES[0];
+              const suggested = suggestRecords(item.text, records);
               return (
                 <li key={item.id} style={{ padding: ".8rem 0" }}>
                   <div className="spread" style={{ gap: ".75rem", alignItems: "center" }}>
@@ -155,6 +162,26 @@ export default async function ChecklistPage({
                       Update
                     </button>
                   </form>
+                  {st !== "met" && st !== "na" && suggested.length > 0 && (
+                    <div className="row small" style={{ marginTop: ".5rem" }}>
+                      <span className="muted">From your library:</span>
+                      {suggested.map((r) => {
+                        const v = validity(r.expiresOn, today, closes);
+                        return usable(v) ? (
+                          <form key={r.id} action={checklistUseRecordAction.bind(null, id, item.id, r.id)}>
+                            <input type="hidden" name="back" value={back} />
+                            <button type="submit" className="small">
+                              Use {r.title}
+                            </button>
+                          </form>
+                        ) : (
+                          <Link key={r.id} href={`/opportunities/library?edit=${r.id}#form`} className="op-over">
+                            {r.title} {v === "expired" ? "has expired" : "expires before the deadline"}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
                 </li>
               );
             })}

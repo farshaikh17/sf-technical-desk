@@ -40,6 +40,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             {session ? (
               <>
                 <Link href="/opportunities/profile">Company profile</Link>
+                <Link href="/opportunities/library">Library</Link>
                 <Link href="/opportunities/sources">Sources</Link>
                 <Link href="/opportunities/connect">MCP Connect</Link>
                 <Link href="/account">{session.user.role === "owner" ? "Account & team" : "Account"}</Link>

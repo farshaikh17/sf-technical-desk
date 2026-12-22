@@ -9,6 +9,9 @@ import { getMcpKeyStatus } from "@/services/opportunities/mcp";
 import { getProfile } from "@/services/opportunities/profile";
 import { recentSearches } from "@/services/opportunities/search";
 import { getBoard, summariseBoard } from "@/services/opportunities/board";
+import { listWatches } from "@/services/opportunities/watches";
+import { listRecords, needsRenewal } from "@/services/opportunities/library";
+import { syncStates } from "@/services/opportunities/sync";
 import { isActive } from "@/core/opportunities/readiness";
 import { DeadlineChip } from "@/components/opportunities/readiness";
 import { getBidDeskSummary } from "@/services/opportunities/summary";
@@ -22,14 +25,20 @@ export default async function OpportunitiesHome() {
   const ctx = await getCtx();
   const brand = activeBrand();
   const { t, mod } = copyFor();
-  const [counts, recent, profile, desk, mcp, board] = await Promise.all([
+  const [counts, recent, profile, desk, mcp, board, watches, records, syncs] = await Promise.all([
     savedCounts(ctx),
     recentSearches(ctx, undefined, 8),
     getProfile(ctx),
     getBidDeskSummary(ctx),
     getMcpKeyStatus(ctx),
     getBoard(ctx),
+    listWatches(ctx),
+    listRecords(ctx),
+    syncStates(ctx.db),
   ]);
+  const fresh = watches.reduce((n, w) => n + w.newCount, 0);
+  const renew = needsRenewal(records, new Date().toISOString().slice(0, 10));
+  const lastRead = syncs.map((s) => s.lastOkAt).filter((x): x is string => !!x).sort().at(-1);
   const bids = summariseBoard(board);
   const upNext = board.filter((e) => isActive(e.item.status) && e.check.status !== "passed").slice(0, 5);
   const live = MODULE_IDS.filter((m) => liveAvailability(m).ok);
@@ -63,7 +72,19 @@ export default async function OpportunitiesHome() {
         </Banner>
       )}
 
+      {renew.length > 0 && (
+        <Banner tone="warn" title={`${renew.length} company record${renew.length === 1 ? " has" : "s have"} expired or will within 60 days`}>
+          <p style={{ margin: ".2rem 0" }}>
+            {renew.slice(0, 3).map((r) => r.title).join(", ")}
+            {renew.length > 3 && ` and ${renew.length - 3} more`}. <Link href="/opportunities/library">Open the library</Link>
+          </p>
+        </Banner>
+      )}
+
       <div className="op-stats">
+        <Link href="/opportunities/watches" className={`op-stat ${fresh ? "ok" : ""}`}>
+          <span className="n">{watches.length ? fresh : "–"}</span> <span className="t">{watches.length ? "New matches" : "New matches: add a watch"}</span>
+        </Link>
         {[
           ["Active bids", bids.active, ""],
           ["Closing within 7 days", bids.closingSoon, bids.closingSoon ? "warn" : ""],
@@ -164,6 +185,9 @@ export default async function OpportunitiesHome() {
             </li>
             <li>
               <ModeChip mode="live" /> {live.length ? `Live search available for: ${live.map((m) => mod(m, "name")).join(", ")}.` : "No live sources are switched on."}
+            </li>
+            <li>
+              <Chip tone={lastRead ? "ok" : "warn"}>Background sync</Chip> {lastRead ? `Public notices last read ${fmtWhen(lastRead)}.` : "Has not run yet. Start it from the Sources page."}
             </li>
             <li>
               <Chip tone={ai.enabled ? "ok" : "neutral"}>AI summaries {ai.enabled ? "on" : "off"}</Chip> {ai.enabled ? `On request, using ${ai.model}; always labelled.` : ai.reason}

@@ -45,8 +45,8 @@ export async function setDecision(ctx: Ctx, itemId: string, value: DecisionValue
   }
   await logHistory(ctx, { entityType: "opportunity", entityId: itemId, event: value ? "bid_decision" : "bid_decision_reopened", priorStatus: prior?.value ?? null, newStatus: value, reason: text || item.title });
 
-  // A submitted bid stays submitted whatever is decided afterwards.
-  if (item.status === "submitted" && item.savedAt) return;
+  // A bid that was submitted keeps its stage whatever is decided afterwards.
+  if (["submitted", "won", "lost"].includes(item.status ?? "") && item.savedAt) return;
   const status = value === "bid" ? "preparing" : value === "no_bid" ? "dismissed" : "reviewing";
   if (item.status !== status || !item.savedAt) await saveItem(ctx, itemId, status);
 }

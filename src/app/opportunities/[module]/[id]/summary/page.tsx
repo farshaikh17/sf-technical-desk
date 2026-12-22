@@ -4,7 +4,7 @@
  */
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { decisionAction } from "../../../actions";
+import { decisionAction, outcomeAction } from "../../../actions";
 import { activeBrand } from "@/brand/brands";
 import { fmtWhen } from "@/components/format";
 import { PendingButton, PrintButton } from "@/components/opportunities/client";
@@ -18,6 +18,8 @@ import { NotFoundError, listNotes, toNormalized } from "@/services/opportunities
 import { getBoq } from "@/services/opportunities/boq";
 import { CHECKLIST_STATUSES, effectiveStatus, getChecklist } from "@/services/opportunities/checklist";
 import { DOCUMENT_STATUSES, getDocuments } from "@/services/opportunities/documents";
+import { LOSS_REASONS } from "@/core/opportunities/outcomes";
+import { getResponse } from "@/services/opportunities/response";
 import { getQuotes } from "@/services/opportunities/quotes";
 import { getBoardEntry } from "@/services/opportunities/board";
 import { getCtx } from "@/services/request";
@@ -40,9 +42,9 @@ export default async function SummaryPage({ params, searchParams }: { params: Pr
     if (e instanceof NotFoundError) notFound();
     throw e;
   }
-  const { item, readiness, decision, check } = entry;
+  const { item, readiness, decision, check, outcome } = entry;
   if (item.module !== "tenders") notFound();
-  const [checklist, docs, boq, quotes, notes] = await Promise.all([getChecklist(ctx, id), getDocuments(ctx, id), getBoq(ctx, id), getQuotes(ctx, id), listNotes(ctx, id)]);
+  const [checklist, docs, boq, quotes, notes, response] = await Promise.all([getChecklist(ctx, id), getDocuments(ctx, id), getBoq(ctx, id), getQuotes(ctx, id), listNotes(ctx, id), getResponse(ctx, id)]);
   const it = toNormalized(item);
   const def = moduleDef("tenders");
   const match = item.lastMatch as unknown as MatchResult | null;
@@ -130,6 +132,96 @@ export default async function SummaryPage({ params, searchParams }: { params: Pr
           </>
         )}
       </section>
+
+      {["submitted", "won", "lost"].includes(item.status ?? "") && (
+        <section className="op-panel" aria-labelledby="outcome-h">
+          <h2 id="outcome-h">Outcome</h2>
+          {outcome ? (
+            <>
+              <p>
+                <Chip tone={outcome.result === "won" ? "ok" : "neutral"}>{outcome.result === "won" ? "Won" : "Not won"}</Chip> <span className="muted small">Recorded {fmtWhen(outcome.at)}</span>
+              </p>
+              <dl className="kv">
+                {outcome.value !== null && (
+                  <>
+                    <dt>Contract value</dt>
+                    <dd>{formatCurrencyAmount(outcome.value, outcome.currency ?? "GBP")}</dd>
+                  </>
+                )}
+                {outcome.winner && (
+                  <>
+                    <dt>Won by</dt>
+                    <dd>{outcome.winner}</dd>
+                  </>
+                )}
+                {outcome.reason && (
+                  <>
+                    <dt>Main reason</dt>
+                    <dd>{LOSS_REASONS.find(([r]) => r === outcome.reason)?.[1]}</dd>
+                  </>
+                )}
+                {outcome.lesson && (
+                  <>
+                    <dt>Feedback</dt>
+                    <dd style={{ whiteSpace: "pre-wrap" }}>{outcome.lesson}</dd>
+                  </>
+                )}
+              </dl>
+              <form action={outcomeAction.bind(null, id)} className="no-print">
+                <input type="hidden" name="back" value={back} />
+                <input type="hidden" name="result" value="clear" />
+                <PendingButton className="small" confirm="Clear this outcome? The bid goes back to waiting for a result.">
+                  Clear outcome
+                </PendingButton>
+              </form>
+            </>
+          ) : (
+            <>
+              <p className="muted">Record what the buyer decided, so your win rate and lessons stay accurate.</p>
+              <form action={outcomeAction.bind(null, id)} className="stack no-print">
+                <input type="hidden" name="back" value={back} />
+                <div className="grid cols-2">
+                  <label>
+                    Contract value
+                    <input name="value" inputMode="decimal" />
+                  </label>
+                  <label>
+                    Currency
+                    <input name="currency" maxLength={3} defaultValue={boq.summary.currency} />
+                  </label>
+                  <label>
+                    Won by <span className="hint">(if not you)</span>
+                    <input name="winner" maxLength={200} />
+                  </label>
+                  <label>
+                    Main reason <span className="hint">(if not won)</span>
+                    <select name="reason" defaultValue="">
+                      <option value="">Choose…</option>
+                      {LOSS_REASONS.map(([v, l]) => (
+                        <option key={v} value={v}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label>
+                  Feedback and lessons
+                  <textarea name="lesson" rows={3} maxLength={2000} />
+                </label>
+                <div className="row">
+                  <button type="submit" name="result" value="won" className="primary">
+                    Won
+                  </button>
+                  <button type="submit" name="result" value="lost">
+                    Not won
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+        </section>
+      )}
 
       <div className="op-two">
         <section className="op-panel" aria-labelledby="facts-h">
@@ -245,6 +337,11 @@ export default async function SummaryPage({ params, searchParams }: { params: Pr
             </ul>
           ) : (
             <p className="muted">None tracked yet.</p>
+          )}
+          {response.length > 0 && (
+            <p>
+              Written response: {response.filter((s) => s.state === "done").length} of {response.length} sections final.
+            </p>
           )}
         </section>
       </div>

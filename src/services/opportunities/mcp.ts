@@ -21,6 +21,15 @@ import { getDocuments } from "./documents";
 import { addNote, getItem, listNotes, listSaved, searchResults, toNormalized } from "./items";
 import { createManualTender } from "./manual";
 import { getProfile } from "./profile";
+import { listRecords } from "./library";
+import { buyerHistory, coverageText, getMarket } from "./market";
+import { statsFor } from "./outcome";
+import { listWatches, watchMatches } from "./watches";
+import { validity } from "@/core/opportunities/library";
+import { leftOut, type OrgSummary } from "@/core/opportunities/market";
+import { moduleDef } from "@/core/opportunities/modules";
+import { phrases } from "@/core/opportunities/text";
+import type { ModuleId } from "@/core/opportunities/types";
 import { getQuotes } from "./quotes";
 import { runSearch } from "./search";
 
@@ -215,7 +224,54 @@ const TOOLS = [
       },
     },
   },
+  ...(["suppliers", "frameworks"] as const).map((what) => ({
+    name: `sf_search_${what}`,
+    description:
+      what === "suppliers"
+        ? "Find UK firms that won public contracts for a kind of work, from published awards. Values and counts cover only the period already read."
+        : "Find UK public procurement frameworks for a kind of work: planned, open to bids, or already awarded.",
+    inputSchema: {
+      type: "object",
+      required: ["keywords"],
+      properties: {
+        keywords: { type: "string", description: "Comma-separated kinds of work, e.g. 'drainage, resurfacing'" },
+        geography: { type: "string", description: "Optional UK region" },
+        mode: { type: "string", enum: ["demo", "live"], description: "live (default) or fictional demo data" },
+      },
+    },
+  })),
+  {
+    name: "sf_get_market",
+    description: "Who buys and who wins a kind of public work in the UK, typical value and number of bids, contracts ending soon and planned tenders. From published awards only.",
+    inputSchema: {
+      type: "object",
+      required: ["keywords"],
+      properties: { keywords: { type: "string", description: "Comma-separated kinds of work" }, region: { type: "string", description: "Optional UK region" } },
+    },
+  },
+  {
+    name: "sf_get_buyer_history",
+    description: "What a tender's buyer has bought before and which firms it appointed, from published awards. Past winners are not known bidders.",
+    inputSchema: { type: "object", required: ["itemId"], properties: { itemId: { type: "string", description: "The tender item UUID" } } },
+  },
+  {
+    name: "sf_list_new_matches",
+    description: "Tenders matching the team's watches that are new since a person last marked them as seen.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "sf_list_library",
+    description: "The company's certificates, insurance, policies, case studies and standard answers, with whether each is still in date.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "sf_get_results",
+    description: "Win rate, value won, bids waiting and reasons for losing, counted from recorded outcomes of real (not demo) tenders.",
+    inputSchema: { type: "object", properties: {} },
+  },
 ];
+
+const org = (o: OrgSummary) => ({ name: o.name, awards: o.awards, publishedValueGBP: o.valued ? Math.round(o.value) : null, note: leftOut(o) || undefined, place: o.place, latest: o.latest });
 
 function toolResult(data: unknown) {
   return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
@@ -411,6 +467,74 @@ export async function handleMcpJsonRpc(ctx: Ctx, req: JsonRpcRequest): Promise<J
           await getItem(ctx, itemId);
           const documents = await getDocuments(ctx, itemId);
           return { jsonrpc: "2.0", id, result: toolResult(documents) };
+        }
+        case "sf_search_suppliers":
+        case "sf_search_frameworks": {
+          const kind: ModuleId = name === "sf_search_suppliers" ? "suppliers" : "sponsors";
+          const s = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : undefined);
+          const mode = args.mode === "demo" ? "demo" : "live";
+          const def = moduleDef(kind);
+          const words = s("keywords");
+          const out = await runSearch(ctx, kind, { mode, ...(kind === "suppliers" ? { product: words, region: s("geography") } : { description: words, location: s("geography") }) });
+          const res = await searchResults(ctx, out.searchId);
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult({
+              searchId: out.searchId,
+              mode,
+              status: res?.search.status,
+              warnings: res?.search.warnings,
+              count: res?.rows.length ?? 0,
+              results: (res?.rows ?? []).slice(0, 20).map((r) => {
+                const it = toNormalized(r.item);
+                return { id: r.item.id, name: r.item.title, about: r.item.subtitle, score: r.match.score, reasons: r.match.reasons, flags: r.match.flags, sourceUrl: it.sourceUrl, facts: Object.fromEntries(def.keyFields.filter((k) => it.fields[k]).map((k) => [def.fieldLabels[k] ?? k, def.formatField(k, it.fields[k])])) };
+              }),
+            }),
+          };
+        }
+        case "sf_get_market": {
+          const m = await getMarket(ctx.db, { phrases: phrases(typeof args.keywords === "string" ? args.keywords : ""), region: typeof args.region === "string" ? args.region : undefined });
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult({
+              coverage: coverageText(m.covered),
+              figures: m.figures,
+              buyers: m.buyers.slice(0, 15).map(org),
+              suppliers: m.suppliers.slice(0, 15).map(org),
+              endingSoon: m.ending.slice(0, 20).map((r) => ({ title: r.title, buyer: r.buyer, supplier: r.supplier, endsOn: r.endsOn, noticeUrl: r.noticeUrl })),
+              planned: m.planned.slice(0, 20).map((p) => ({ title: p.title, buyer: p.subtitle, published: p.publishedAt, url: p.sourceUrl })),
+            }),
+          };
+        }
+        case "sf_get_buyer_history": {
+          const row = await getItem(ctx, typeof args.itemId === "string" ? args.itemId : "");
+          const h = await buyerHistory(ctx.db, toNormalized(row));
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult(
+              h
+                ? { buyer: h.name, awards: h.awards, figures: h.figures, suppliersFor: h.similar.length ? "this category" : "any kind of work", suppliers: h.suppliers.slice(0, 10).map(org), similar: h.similar.slice(0, 15).map((r) => ({ title: r.title, supplier: r.supplier, value: r.value, currency: r.currency, published: r.publishedAt, noticeUrl: r.noticeUrl })) }
+                : { buyer: row.subtitle, awards: 0, note: "No published award of this buyer has been read. That does not mean there are none." },
+            ),
+          };
+        }
+        case "sf_list_new_matches": {
+          const out = [];
+          for (const w of await listWatches(ctx)) {
+            const { matches } = await watchMatches(ctx, w.id);
+            out.push({ watch: w.name, open: matches.length, new: matches.filter((m) => m.isNew).slice(0, 20).map((m) => ({ title: m.item.title, buyer: m.item.subtitle, score: m.match.score, reasons: m.match.reasons, url: m.item.sourceUrl })) });
+          }
+          return { jsonrpc: "2.0", id, result: toolResult(out) };
+        }
+        case "sf_list_library": {
+          const today = new Date().toISOString().slice(0, 10);
+          return { jsonrpc: "2.0", id, result: toolResult((await listRecords(ctx)).map((r) => ({ kind: r.kind, title: r.title, issuer: r.issuer, reference: r.reference, amount: r.amount, currency: r.currency, expiresOn: r.expiresOn, state: validity(r.expiresOn, today), text: r.body }))) };
+        }
+        case "sf_get_results": {
+          return { jsonrpc: "2.0", id, result: toolResult(statsFor((await getBoard(ctx)).filter((e) => e.item.mode !== "demo"))) };
         }
         default:
           return {

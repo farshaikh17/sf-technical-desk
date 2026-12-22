@@ -7,7 +7,7 @@ import { useFormStatus } from "react-dom";
 import { Icon } from "./icons";
 
 /** Workspace navigation with the current section marked for screen readers (aria-current). */
-export function WorkspaceTabs({ tabs }: { tabs: { href: string; label: string; icon: string; end?: boolean }[] }) {
+export function WorkspaceTabs({ tabs }: { tabs: { href: string; label: string; icon: string; end?: boolean; badge?: number }[] }) {
   const path = usePathname();
   return (
     <nav className="op-tabs" aria-label="Opportunity workspace">
@@ -17,6 +17,12 @@ export function WorkspaceTabs({ tabs }: { tabs: { href: string; label: string; i
           <Link key={t.href} href={t.href} aria-current={on ? "page" : undefined}>
             <Icon name={t.icon} />
             {t.label}
+            {t.badge ? (
+              <span className="op-badge">
+                {t.badge > 99 ? "99+" : t.badge}
+                <span className="sr-only"> new</span>
+              </span>
+            ) : null}
           </Link>
         );
       })}

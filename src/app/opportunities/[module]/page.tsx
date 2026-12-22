@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { searchAction } from "../actions";
+import { searchAction, watchCreateAction } from "../actions";
 import { copyFor } from "@/brand/copy";
+import { PendingButton } from "@/components/opportunities/client";
 import { AreaMap, type MapPoint } from "@/components/opportunities/area-map";
 import { ResultCard, ResultsTable, SearchForm } from "@/components/opportunities/results";
 import { DemoBanner, EmptyState, ModeChip, SearchStatus } from "@/components/opportunities/ui";
@@ -66,6 +67,11 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
             </Link>
           </div>
         )}
+        {module === "expansion" && (
+          <Link href="/opportunities/site-check" className="button small">
+            Check a site by postcode
+          </Link>
+        )}
       </div>
       {searchId && !search && <p className="flash error">That search isn&apos;t in your workspace. Run a new search below.</p>}
       {search && (
@@ -101,6 +107,13 @@ export default async function ModulePage({ params, searchParams }: { params: Pro
                       </span>
                     </div>
                     <div className="row">
+                      {module === "tenders" && search.mode === "live" && (
+                        <form action={watchCreateAction}>
+                          <input type="hidden" name="back" value={back} />
+                          <input type="hidden" name="searchId" value={search.id} />
+                          <PendingButton className="small">Watch this search</PendingButton>
+                        </form>
+                      )}
                       {module !== "expansion" && (
                         <nav className="op-seg" aria-label="Result layout">
                           <Link href={viewHref("cards")} aria-current={view === "cards" ? "true" : undefined}>

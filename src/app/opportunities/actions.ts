@@ -18,6 +18,13 @@ import { addBoqItem, deleteBoqItem, getBoq, importBoqCsv, loadSampleEngineeringB
 import { addQuote, deleteQuote, getQuotes, updateQuoteStatus, type QuoteStatus } from "@/services/opportunities/quotes";
 import { getItem } from "@/services/opportunities/items";
 import { setDecision } from "@/services/opportunities/decision";
+import { syncNow } from "@/services/opportunities/background";
+import { createWatch, deleteWatch, markSeen, openMatch, refreshWatches } from "@/services/opportunities/watches";
+import { deleteRecord, getRecord, saveRecord } from "@/services/opportunities/library";
+import { evidenceLine } from "@/core/opportunities/library";
+import { addSections, deleteSection, STANDARD_OUTLINE, updateSection } from "@/services/opportunities/response";
+import { clearOutcome, setOutcome } from "@/services/opportunities/outcome";
+import { getSearch } from "@/services/opportunities/search";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
@@ -402,5 +409,133 @@ export async function loadSampleProfileAction() {
       minPrepDays: "14",
     });
     return "Loaded editable SF Technical sample profile — review and replace with your real details";
+  });
+}
+// ---------------------------------------------------------------- background sync and watches
+
+export async function syncNowAction(f: FormData) {
+  await act(safeNext(f.get("back")), async () => syncNow(await getCtx()));
+}
+
+export async function watchCreateAction(f: FormData) {
+  const back = safeNext(f.get("back"));
+  let target: string;
+  try {
+    const ctx = await getCtx();
+    // From a results page the watch repeats that search; otherwise it is made from the form.
+    const searchId = str(f, "searchId");
+    const search = searchId ? await getSearch(ctx, searchId) : null;
+    if (searchId && search?.module !== "tenders") throw new Error("That search isn't in your workspace.");
+    const w = await createWatch(ctx, search ? search.query : toRaw(f), str(f, "name"));
+    revalidatePath("/opportunities", "layout");
+    target = withMessage(`/opportunities/watches/${w.id}`, "ok", `Watching “${w.name}”`);
+  } catch (e) {
+    target = withMessage(back, "error", friendly(e));
+  }
+  redirect(target);
+}
+
+export async function watchDeleteAction(id: string) {
+  await act("/opportunities/watches", async () => {
+    await deleteWatch(await getCtx(), id);
+    return "Watch deleted";
+  });
+}
+
+export async function watchSeenAction(id: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await markSeen(ctx, id, new Date(str(f, "until")));
+    await refreshWatches(ctx.db, new Date(), ctx.workspaceId);
+    return "Marked as seen";
+  });
+}
+
+export async function watchOpenAction(id: string, key: string, f: FormData) {
+  let target: string;
+  try {
+    const ctx = await getCtx();
+    const itemId = await openMatch(ctx, id, key);
+    if (str(f, "save") === "1") await saveItem(ctx, itemId);
+    target = `/opportunities/tenders/${itemId}${str(f, "save") === "1" ? "?ok=Saved" : ""}`;
+  } catch (e) {
+    target = withMessage(`/opportunities/watches/${encodeURIComponent(id)}`, "error", friendly(e));
+  }
+  redirect(target);
+}
+
+// ---------------------------------------------------------------- company library
+
+export async function recordSaveAction(id: string | null, f: FormData) {
+  await act(id ? `/opportunities/library?edit=${encodeURIComponent(id)}` : "/opportunities/library", async () => {
+    const r = await saveRecord(await getCtx(), toRaw(f), id ?? undefined);
+    return `${id ? "Updated" : "Added"} “${r.title}”`;
+  });
+}
+
+export async function recordDeleteAction(id: string) {
+  await act("/opportunities/library", async () => {
+    await deleteRecord(await getCtx(), id);
+    return "Deleted from the library";
+  });
+}
+
+/** Use a library record as evidence for a requirement. The person pressing the button is confirming it fits. */
+export async function checklistUseRecordAction(itemId: string, checkId: string, recordId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    const r = await getRecord(ctx, recordId);
+    await updateChecklistItem(ctx, itemId, checkId, { status: "met", evidence: evidenceLine(r) });
+    return `Requirement met with “${r.title}”`;
+  });
+}
+
+// ---------------------------------------------------------------- written response
+
+export async function responseAddAction(itemId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    const from = str(f, "from");
+    const titles = from === "outline" ? STANDARD_OUTLINE : from === "notice" ? f.getAll("titles").map(String) : [str(f, "title")];
+    if (!titles.some((t) => t.trim())) throw new Error("Give the section a title.");
+    const n = await addSections(ctx, itemId, titles, from === "outline" || from === "notice" ? from : "added", optFloat(f, "wordLimit"));
+    return n ? `${n} section${n === 1 ? "" : "s"} added` : "Those sections are already there";
+  });
+}
+
+export async function responseSaveAction(itemId: string, sectionId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    // Inserting library text also keeps what was typed and not saved yet.
+    const recordId = str(f, "insert");
+    const append = recordId ? (await getRecord(ctx, recordId)).body : undefined;
+    const s = await updateSection(ctx, itemId, sectionId, { body: str(f, "body"), state: str(f, "state"), wordLimit: optFloat(f, "wordLimit"), append });
+    return recordId ? "Library text added at the end. Adapt it to this tender." : `Saved “${s.title.slice(0, 80)}”`;
+  });
+}
+
+export async function responseDeleteAction(itemId: string, sectionId: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    await getItem(ctx, itemId);
+    await deleteSection(ctx, itemId, sectionId);
+    return "Section removed";
+  });
+}
+
+// ---------------------------------------------------------------- outcome
+
+export async function outcomeAction(id: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const ctx = await getCtx();
+    if (str(f, "result") === "clear") {
+      await clearOutcome(ctx, id);
+      return "Outcome cleared: waiting for a result again";
+    }
+    await setOutcome(ctx, id, { result: str(f, "result"), value: optFloat(f, "value"), currency: str(f, "currency"), winner: str(f, "winner"), reason: str(f, "reason"), lesson: str(f, "lesson") });
+    return "Outcome recorded";
   });
 }

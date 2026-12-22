@@ -9,6 +9,7 @@ import { valueOf } from "@/core/opportunities/fields";
 import type { CalendarEntry } from "@/core/opportunities/ics";
 import { deadlineOf } from "@/core/opportunities/modules/tenders";
 import { assessReadiness, isActive, type Readiness } from "@/core/opportunities/readiness";
+import type { BidOutcome } from "@/core/opportunities/outcomes";
 import type { Field } from "@/core/opportunities/types";
 import { settings, type OppItemRow } from "@/db/schema";
 import type { Ctx } from "../context";
@@ -24,6 +25,7 @@ export interface BoardEntry {
   check: DeadlineCheck;
   readiness: Readiness;
   decision: BidDecision | null;
+  outcome: BidOutcome | null;
   /** Net bid price, only when every line is priced in one currency and it isn't the sample. */
   netPrice: { amount: number; currency: string } | null;
 }
@@ -35,11 +37,12 @@ interface Records {
   costing: Partial<CostingSettings> | null;
   quotes: SupplierQuote[];
   decision: BidDecision | null;
+  outcome: BidOutcome | null;
 }
 
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
-const RECORD_KEYS = ["opp_checklist", "opp_docs", "opp_boq_items", "opp_boq_settings", "opp_quotes", "opp_decision"] as const;
+const RECORD_KEYS = ["opp_checklist", "opp_docs", "opp_boq_items", "opp_boq_settings", "opp_quotes", "opp_decision", "opp_outcome"] as const;
 
 const recordsOf = (values: Map<string, unknown>, id: string): Records => ({
   checklist: list(values.get(`opp_checklist:${id}`)),
@@ -48,6 +51,7 @@ const recordsOf = (values: Map<string, unknown>, id: string): Records => ({
   costing: (values.get(`opp_boq_settings:${id}`) as Records["costing"]) ?? null,
   quotes: list(values.get(`opp_quotes:${id}`)),
   decision: (values.get(`opp_decision:${id}`) as BidDecision | undefined) ?? null,
+  outcome: (values.get(`opp_outcome:${id}`) as BidOutcome | undefined) ?? null,
 });
 
 function entryFor(item: OppItemRow, r: Records, now: Date): BoardEntry {
@@ -61,6 +65,8 @@ function entryFor(item: OppItemRow, r: Records, now: Date): BoardEntry {
     deadline,
     check,
     decision: r.decision,
+    // The stage may have been changed since: an outcome counts only while it agrees with it.
+    outcome: r.outcome?.result === item.status ? r.outcome : null,
     readiness: assessReadiness({
       decision: r.decision?.value ?? null,
       requirements: r.checklist.map(effectiveStatus),

@@ -74,6 +74,9 @@ export default async function BoardPage({ searchParams }: { searchParams: Search
           </p>
         </div>
         <div className="row">
+          <Link className="button small" href="/opportunities/results">
+            Bid results
+          </Link>
           {sum.active > 0 && (
             <a className="button small" href="/opportunities/board/calendar" download title="A calendar file with the published dates still ahead. Download it again after dates change.">
               Download deadlines (.ics)
@@ -86,7 +89,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Search
       </div>
       {sum.overdue > 0 && (
         <Banner tone="warn" title={`${sum.overdue} tender${sum.overdue === 1 ? " has" : "s have"} passed the deadline`}>
-          <p style={{ margin: 0 }}>Mark each one as submitted or dismissed to keep the board accurate.</p>
+          <p style={{ margin: 0 }}>Mark each one as submitted, won, not won or dismissed to keep the board accurate.</p>
         </Banner>
       )}
       {entries.length === 0 ? (
