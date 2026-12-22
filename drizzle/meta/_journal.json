@@ -15,6 +15,13 @@
       "when": 1791916436741,
       "tag": "0001_history_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797926602181,
+      "tag": "0002_live_tenders",
+      "breakpoints": true
     }
   ]
 }

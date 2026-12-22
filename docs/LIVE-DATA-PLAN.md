@@ -4,6 +4,9 @@ Researched 9 October 2026 against official provider pages (links inline). Prices
 re-check each before signing up. “Not verified” means the official page didn't confirm the point. Nothing was
 purchased, enabled or signed up for. **None of the modules is production-ready**; this is a plan.
 
+> **Status, December 2026:** the local index of open tenders now exists (`live_tenders`, filled by live searches).
+> The scheduled background sync that would fill it without anyone searching is not built.
+
 ## Principles that shape every module
 
 1. **Discover ≠ verify.** Discovery sources find *candidates* (search APIs, open datasets, news). Verification

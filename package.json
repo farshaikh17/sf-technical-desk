@@ -7,7 +7,7 @@
     "dev": "npm run db:migrate:local && next dev",
     "build": "next build",
     "preview": "npm run db:migrate:local && opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy && npm run db:migrate:remote",
+    "deploy": "opennextjs-cloudflare build && npm run db:migrate:remote && opennextjs-cloudflare deploy",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply sf-technical-desk --local",
     "db:migrate:remote": "wrangler d1 migrations apply sf-technical-desk --remote",
@@ -16,7 +16,7 @@
     "test": "vitest run"
   },
   "engines": {
-    "node": ">=20.9"
+    "node": ">=20.12"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",

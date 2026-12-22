@@ -8,8 +8,10 @@ Every fact keeps its source evidence and verbatim quote. Unknowns stay `unknown`
 
 ## Key Features
 
-- **Public Showcase Screen (`/` and `/showcase`):** Zero-login demo view showing SF Technical's 4-stage pipeline, live conflict-detection spotlight, ranked engineering tenders, requirements checklist preview, and MCP capabilities.
-- **Tenders & Contracts (`/opportunities/tenders`):** Search demo engineering/construction tenders or live UK notices (Find a Tender, Open Government Licence), plus **Manual Tender Intake** (`/opportunities/tenders/manual`) for offline PDFs/emails.
+- **Public Showcase Screen (`/` and `/showcase`):** What the desk does, shown on fictional demo tenders without signing in.
+- **Bid board (`/opportunities/board`):** Every saved tender by stage, soonest deadline first, with four readiness steps (go/no-go, requirements, documents, pricing) and the next action. Deadlines download as a calendar file (`.ics`).
+- **Go/no-go and bid summary (`/opportunities/tenders/[id]/summary`):** Record the decision and the reason, and print or save a summary for sign-off. Only a person can record a decision.
+- **Tenders & Contracts (`/opportunities/tenders`):** Search demo engineering/construction tenders or live UK notices (Find a Tender, Open Government Licence). Open notices found by earlier searches are remembered until they close. Offline PDFs/emails go in through **Manual Tender Intake** (`/opportunities/tenders/manual`).
 - **Requirements Checklist (`/opportunities/tenders/[id]/checklist`):** Track mandatory accreditations (CHAS, ISO 9001, Constructionline Gold) and deliverables, with 1-click import from tender fields.
 - **Supplier Quotations, Frameworks & Site Analysis:** Compare candidates side-by-side with evidence provenance and CSV export.
 - **Antigravity & Cloud MCP (`/opportunities/connect`):** Built-in Streamable HTTP MCP server (`/api/mcp` with Bearer auth, and `/api/mcp/[key]` for URL-keyed Custom Connectors) with SHA-256 hashed keys.
@@ -18,7 +20,7 @@ Every fact keeps its source evidence and verbatim quote. Unknowns stay `unknown`
 
 ## Run Locally
 
-Requires **Node.js 20.9+**. No external database install needed — uses Cloudflare's local D1 runtime under `.wrangler/` (gitignored).
+Requires **Node.js 20.12+**. No external database install needed — uses Cloudflare's local D1 runtime under `.wrangler/` (gitignored).
 
 ```bash
 cp .dev.vars.example .dev.vars   # set OWNER_EMAIL, OWNER_PASSWORD (12+ chars), BRAND=sf-technical
@@ -32,6 +34,7 @@ npm run dev                      # applies local D1 migrations and starts http:/
 Checks:
 ```bash
 npm run typecheck
+npm run lint
 npm test
 npm run build
 ```
@@ -49,7 +52,7 @@ Configured in `wrangler.jsonc` (`name: "sf-technical-desk"`, `BRAND: "sf-technic
    Copy the returned `database_id` into `wrangler.jsonc`.
 2. **From Cloudflare Dashboard (Workers & Pages → Create → Import a repository):**
    - **Build command:** `npx opennextjs-cloudflare build`
-   - **Deploy command:** `npx opennextjs-cloudflare deploy && npx wrangler d1 migrations apply sf-technical-desk --remote`
+   - **Deploy command:** `npx wrangler d1 migrations apply sf-technical-desk --remote && npx opennextjs-cloudflare deploy` (migrations first, so new code never runs against an old database)
    - **Variables & Secrets:** add secrets `OWNER_EMAIL`, `OWNER_PASSWORD` (12+ chars), and `AUTH_SECRET` (long random string).
 3. Or deploy from a Linux/macOS/WSL terminal:
    ```bash

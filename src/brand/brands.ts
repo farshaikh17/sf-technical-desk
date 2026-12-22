@@ -150,6 +150,7 @@ export const sfTechnicalBrand: Brand = {
     bad: "#f2938a", badBg: "#3a1210", demo: "#c9b5f5", demoBg: "#231840", focus: "#f0b429",
   },
   copy: {
+    "workspace.title": "Today",
     "workspace.intro": "Find engineering and construction tenders, manage supplier quotations and track requirements checklists. Every fact links to its source; every score shows its working. The app researches only — it never submits bids or contacts anyone.",
     "module.tenders.name": "Tenders & Contracts",
     "module.tenders.tagline": "Public and private works, services and goods tenders matched to SF Technical's disciplines.",

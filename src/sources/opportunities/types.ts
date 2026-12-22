@@ -11,6 +11,15 @@ export interface ProviderIO {
   getJson: (url: string) => Promise<unknown>;
   /** Shared cache for public data (only used when the provider's terms allow storage). */
   cache: { get: (key: string, maxAgeMs: number) => Promise<unknown | null>; set: (key: string, value: unknown) => Promise<void> };
+  index?: NoticeIndex;
+}
+
+/** Open notices remembered from earlier searches (only for providers whose terms allow storage). */
+export interface NoticeIndex {
+  /** Still-open notices seen before, newest first. */
+  open: () => Promise<NormalizedItem[]>;
+  /** Remember these, and forget the ones that closed, were cancelled or moved on. */
+  update: (open: NormalizedItem[], gone: string[]) => Promise<void>;
 }
 
 export interface ProviderResult {

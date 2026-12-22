@@ -1,10 +1,10 @@
 /**
  * Sub-navigation tabs shared across a Tender's Bid Workspace pages:
- * Overview & Evidence, Requirements Checklist, Documents, BOQ & Costing, and Supplier Quotes.
+ * Overview & Evidence, Requirements Checklist, Documents, BOQ & Costing, Supplier Quotes and the Bid summary.
  */
 import Link from "next/link";
 
-export type TenderTabId = "overview" | "checklist" | "documents" | "boq" | "quotes";
+export type TenderTabId = "overview" | "checklist" | "documents" | "boq" | "quotes" | "summary";
 
 export function TenderBidTabs({
   module,
@@ -29,6 +29,7 @@ export function TenderBidTabs({
     { key: "documents", href: `${base}/documents${qs}`, label: "Documents", count: counts?.docs },
     { key: "boq", href: `${base}/boq${qs}`, label: "BOQ & Costing", count: counts?.boq },
     { key: "quotes", href: `${base}/quotes${qs}`, label: "Supplier Quotes", count: counts?.quotes },
+    { key: "summary", href: `${base}/summary${qs}`, label: "Bid summary" },
   ];
 
   return (

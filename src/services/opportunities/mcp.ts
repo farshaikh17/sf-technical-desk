@@ -13,6 +13,8 @@ import type { Db } from "@/db/client";
 import { settings } from "@/db/schema";
 import type { Ctx } from "../context";
 import { logHistory } from "../history";
+import { isActive } from "@/core/opportunities/readiness";
+import { getBoard, summariseBoard } from "./board";
 import { getBoq } from "./boq";
 import { addChecklistItem, getChecklist } from "./checklist";
 import { getDocuments } from "./documents";
@@ -150,6 +152,17 @@ const TOOLS = [
     },
   },
   {
+    name: "sf_get_bid_board",
+    description:
+      "List every saved tender with its stage, deadline, go/no-go decision, readiness steps (decision, requirements, documents, pricing) and next action, soonest deadline first. Read-only: people decide and submit.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        activeOnly: { type: "boolean", description: "Only bids still being worked on (default true)" },
+      },
+    },
+  },
+  {
     name: "sf_get_company_profile",
     description: "Read the SF Technical company profile (services, categories, regions, certifications, contract range).",
     inputSchema: {
@@ -215,7 +228,8 @@ function toolError(msg: string) {
 export async function handleMcpJsonRpc(ctx: Ctx, req: JsonRpcRequest): Promise<JsonRpcResponse | null> {
   const id = req.id ?? null;
 
-  if (req.method === "notifications/initialized") {
+  // Notifications never get a reply (JSON-RPC 2.0).
+  if (typeof req.method === "string" && req.method.startsWith("notifications/")) {
     return null;
   }
 
@@ -335,6 +349,31 @@ export async function handleMcpJsonRpc(ctx: Ctx, req: JsonRpcRequest): Promise<J
           const note = typeof args.note === "string" ? args.note : "";
           const added = await addNote(ctx, itemId, note);
           return { jsonrpc: "2.0", id, result: toolResult(added) };
+        }
+        case "sf_get_bid_board": {
+          const board = await getBoard(ctx);
+          const rows = args.activeOnly === false ? board : board.filter((e) => isActive(e.item.status));
+          return {
+            jsonrpc: "2.0",
+            id,
+            result: toolResult({
+              summary: summariseBoard(board),
+              tenders: rows.map((e) => ({
+                id: e.item.id,
+                title: e.item.title,
+                buyer: e.item.subtitle,
+                mode: e.item.mode,
+                status: e.item.status,
+                deadline: e.deadline?.raw ?? null,
+                deadlineStatus: e.check.label,
+                decision: e.decision ? { value: e.decision.value, reason: e.decision.reason, at: e.decision.at } : null,
+                ready: e.readiness.ready,
+                steps: e.readiness.steps.map((s) => ({ step: s.label, state: s.state, detail: s.detail })),
+                nextAction: e.readiness.next?.action ?? null,
+                netBidPrice: e.netPrice,
+              })),
+            }),
+          };
         }
         case "sf_get_company_profile": {
           const profile = await getProfile(ctx);

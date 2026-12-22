@@ -89,6 +89,26 @@ export const sourceCache = sqliteTable("source_cache", {
   value: text("value", { mode: "json" }).$type<unknown>().notNull(),
 });
 
+/**
+ * Open live tenders seen by any search, so a later search also covers notices older than the window it
+ * reads. Public data only (like source_cache); removed when a notice moves on, is cancelled or closes.
+ */
+export const liveTenders = sqliteTable(
+  "live_tenders",
+  {
+    /** The record's identity (same as opp_items.dedup_key). */
+    key: text("key").primaryKey(),
+    provider: text("provider").notNull(),
+    /** Normalised record with its evidence. */
+    item: text("item", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    publishedAt: text("published_at"),
+    /** Last moment the deadline could fall, or a fixed time after publication when none was published. */
+    expiresAt: text("expires_at").notNull(),
+    seenAt: text("seen_at").notNull(),
+  },
+  (t) => [index("live_tenders_open").on(t.provider, t.expiresAt)],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type HistoryRow = typeof history.$inferSelect;
 

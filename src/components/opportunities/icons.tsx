@@ -31,6 +31,13 @@ const paths: Record<string, React.ReactNode> = {
       <circle cx="12" cy="10" r="2.2" />
     </>
   ),
+  board: (
+    <>
+      <rect x="3" y="4" width="5" height="16" rx="1.2" />
+      <rect x="9.5" y="4" width="5" height="11" rx="1.2" />
+      <rect x="16" y="4" width="5" height="7" rx="1.2" />
+    </>
+  ),
   saved: <path d="M6 3h12v18l-6-4-6 4z" />,
   profile: (
     <>

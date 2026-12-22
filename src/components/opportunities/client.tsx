@@ -97,12 +97,12 @@ export function PendingButton({ children, pending = "Working…", className = ""
 }
 
 /** Status select that saves on change (no JS fallback: the form also has a Save button inside <noscript>). */
-export function AutoSubmitSelect({ name, defaultValue, options, label }: { name: string; defaultValue: string; options: { value: string; label: string }[]; label: string }) {
+export function AutoSubmitSelect({ name, defaultValue, options, label, hideLabel = false }: { name: string; defaultValue: string; options: { value: string; label: string }[]; label: string; hideLabel?: boolean }) {
   const { pending } = useFormStatus();
   return (
     <label>
-      {label}
-      <select name={name} defaultValue={defaultValue} disabled={pending} aria-busy={pending} onChange={(e) => e.currentTarget.form?.requestSubmit()}>
+      {hideLabel ? <span className="sr-only">{label}</span> : label}
+      <select key={defaultValue} name={name} defaultValue={defaultValue} disabled={pending} aria-busy={pending} onChange={(e) => e.currentTarget.form?.requestSubmit()}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
@@ -110,5 +110,14 @@ export function AutoSubmitSelect({ name, defaultValue, options, label }: { name:
         ))}
       </select>
     </label>
+  );
+}
+
+/** Opens the browser's print dialog, which can also save as PDF. */
+export function PrintButton() {
+  return (
+    <button type="button" className="small no-print" onClick={() => window.print()}>
+      Print or save as PDF
+    </button>
   );
 }

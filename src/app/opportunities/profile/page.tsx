@@ -46,19 +46,19 @@ export default async function ProfilePage({ searchParams }: { searchParams: Sear
           </label>
           <label className="full">
             Services <span className="hint">(comma-separated — used for matching)</span>
-            <input name="services" defaultValue={p.services.join(", ")} placeholder="e.g. website design, accessibility audit, user research" />
+            <input name="services" defaultValue={p.services.join(", ")} placeholder="e.g. civil engineering, drainage, structural surveys" />
           </label>
           <label>
             Categories
-            <input name="categories" defaultValue={p.categories.join(", ")} placeholder="e.g. digital services, IT services" />
+            <input name="categories" defaultValue={p.categories.join(", ")} placeholder="e.g. groundworks, refurbishment" />
           </label>
           <label>
             Regions you serve
-            <input name="regions" defaultValue={p.regions.join(", ")} placeholder="e.g. Scotland, Northshire, United Kingdom" />
+            <input name="regions" defaultValue={p.regions.join(", ")} placeholder="e.g. Scotland, Yorkshire, United Kingdom" />
           </label>
           <label className="full">
             Certifications you hold
-            <input name="certifications" defaultValue={p.certifications.join(", ")} placeholder="e.g. Cyber Essentials, ISO 9001" />
+            <input name="certifications" defaultValue={p.certifications.join(", ")} placeholder="e.g. ISO 9001, CHAS" />
           </label>
           <label>
             Smallest contract worth bidding for

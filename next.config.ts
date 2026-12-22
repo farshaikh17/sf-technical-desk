@@ -1,7 +1,12 @@
+import { existsSync } from "node:fs";
 import type { NextConfig } from "next";
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
 const dev = process.env.NODE_ENV === "development";
+
+// The app reads its settings from process.env. The deployed Worker fills that from its variables and secrets;
+// `next dev` only reads .env files, so load .dev.vars here (values already set in the shell win).
+if (dev && existsSync(".dev.vars")) process.loadEnvFile(".dev.vars");
 
 // Next.js writes small inline scripts and styles, hence 'unsafe-inline'; everything else must come from this site.
 const csp = [

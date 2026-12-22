@@ -17,7 +17,9 @@
  *  - A contracting process is kept only if its newest release in the window is a tender, tender
  *    update or cancellation — so a process that has moved on to award/contract isn't shown as open.
  *    Its tender releases in the window are read together: an update often repeats only what changed.
- *  - A tender published earlier and not updated within the window is NOT seen. Notices published only
+ *  - Open notices found by any search are remembered until they close (services/opportunities/
+ *    tender-index.ts), so coverage grows beyond the window with use. A tender published before the
+ *    first search and not updated since is still NOT seen. Notices published only
  *    on Contracts Finder or devolved portals, and private-sector RFPs, are not included. (Procurement
  *    Act notices marked "below threshold" do appear on Find a Tender and are included.)
  * Pages are cached for 30 minutes to respect the service.
@@ -47,12 +49,12 @@ export const maxPages = () => envInt("OPP_FTS_MAX_PAGES", 20, 1, 50);
 
 /** One line, always visible before a live search. */
 export function coverageSummary(): string {
-  return `Live = Find a Tender notices updated in the last ${lookbackDays()} day${lookbackDays() === 1 ? "" : "s"} only — not every open UK tender.`;
+  return `Live = Find a Tender notices updated in the last ${lookbackDays()} day${lookbackDays() === 1 ? "" : "s"} plus open ones found by earlier searches — not every open UK tender.`;
 }
 
 /** Plain statement of coverage, shown before a live search and next to its results. */
 export function coverageStatement(): string {
-  return `Find a Tender (UK public sector: Procurement Act 2023 notices, including those marked below threshold, plus older-regime notices still being updated). Each live search reads notices updated in the last ${lookbackDays()} day${lookbackDays() === 1 ? "" : "s"} (newest first, at most ${(maxPages() * PAGE_SIZE).toLocaleString("en-GB")} releases) and filters them here. Tenders published earlier and not updated since, notices published only on Contracts Finder or devolved portals (e.g. Public Contracts Scotland, Sell2Wales, eTendersNI), private-sector RFPs and other countries are not included.`;
+  return `Find a Tender (UK public sector: Procurement Act 2023 notices, including those marked below threshold, plus older-regime notices still being updated). Each live search reads notices updated in the last ${lookbackDays()} day${lookbackDays() === 1 ? "" : "s"} (newest first, at most ${(maxPages() * PAGE_SIZE).toLocaleString("en-GB")} releases), adds still-open notices found by earlier searches, and filters them here. Tenders no search has read, notices published only on Contracts Finder or devolved portals (e.g. Public Contracts Scotland, Sell2Wales, eTendersNI), private-sector RFPs and other countries are not included.`;
 }
 
 const TENDER_TAGS = new Set(["tender", "tenderUpdate", "tenderAmendment", "tenderCancellation"]);
@@ -371,6 +373,26 @@ export const findATender: Provider<TenderQuery> = {
       );
     if (invalid) warnings.push(`${invalid} release${invalid > 1 ? "s" : ""} had an unexpected format and were skipped.`);
     const coverage = `Read ${read.toLocaleString("en-GB")} releases updated since ${windowStart(io.now).replace("T", " ").slice(0, 16)} UTC${capped ? " (stopped at the page limit)" : " (the whole window)"}; ${tenders.length} were open-stage tender notices, ${movedOn} processes were at another stage (planning, award or contract) and were left out.`;
-    return { items: tenders.map((rs) => normalizeProcess(rs, io.now)), warnings, cached: allCached, coverage };
+    const fresh = tenders.map((rs) => normalizeProcess(rs, io.now));
+    if (!io.index) return { items: fresh, warnings, cached: allCached, coverage };
+
+    const before = new Map((await io.index.open()).map((it) => [it.key, it]));
+    const readKeys = new Set([...processes.keys()].map((ocid) => itemKey("tenders", { id: ocid })));
+    // An update often repeats only what changed: fill it in from what was known.
+    const items = fresh.map((it) => {
+      const old = before.get(it.key);
+      return old ? mergeOlder(it, old) : it;
+    });
+    const isCancelled = (it: NormalizedItem) => it.fields.noticeStatus?.value === "cancelled";
+    const open = items.filter((it) => !isCancelled(it));
+    const openKeys = new Set(open.map((it) => it.key));
+    await io.index.update(open, [...readKeys].filter((k) => before.has(k) && !openKeys.has(k)));
+    const earlier = [...before.values()].filter((it) => !readKeys.has(it.key));
+    return {
+      items: [...items, ...earlier],
+      warnings,
+      cached: allCached,
+      coverage: `${coverage} ${earlier.length ? `Added ${earlier.length.toLocaleString("en-GB")} still-open notice${earlier.length === 1 ? "" : "s"} found by earlier searches (as they stood when last read).` : "No earlier notices to add yet: coverage grows as you search."}`,
+    };
   },
 };

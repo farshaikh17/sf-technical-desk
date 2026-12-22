@@ -249,8 +249,8 @@ export const tenders: ModuleDef<TenderQuery> = {
   id: "tenders",
   querySchema: tenderQuery as unknown as z.ZodType<TenderQuery>,
   filters: [
-    { name: "keywords", label: "Keywords", type: "text", group: "What", placeholder: "e.g. website redesign, accessibility audit", hint: "Comma-separated. Every word of a phrase must appear.", wide: true },
-    { name: "categories", label: "Service categories", type: "text", group: "What", placeholder: "e.g. IT services, consulting" },
+    { name: "keywords", label: "Keywords", type: "text", group: "What", placeholder: "e.g. drainage, road resurfacing", hint: "Comma-separated. Every word of a phrase must appear.", wide: true },
+    { name: "categories", label: "Service categories", type: "text", group: "What", placeholder: "e.g. civil engineering, surveys" },
     { name: "type", label: "Opportunity type", type: "select", group: "What", options: TENDER_TYPES },
     { name: "geography", label: "Geography", type: "text", group: "Where", placeholder: "e.g. Scotland, Yorkshire, UK" },
     { name: "buyer", label: "Buyer / issuing organisation", type: "text", group: "Where", placeholder: "e.g. council, NHS" },

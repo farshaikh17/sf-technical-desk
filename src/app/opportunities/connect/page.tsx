@@ -46,6 +46,9 @@ export default async function ConnectPage() {
             <code>sf_list_saved_tenders</code> — List saved tenders and their tracking statuses.
           </li>
           <li>
+            <code>sf_get_bid_board</code> — See every bid&apos;s deadline, readiness and next action.
+          </li>
+          <li>
             <code>sf_get_tender_detail</code> — Read full evidence-backed fields, conflicts, notes &amp; checklist.
           </li>
           <li>

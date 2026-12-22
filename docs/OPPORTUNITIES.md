@@ -29,6 +29,7 @@ src/core/opportunities/         pure logic, no I/O
   types.ts                      Field / Evidence / NormalizedItem / MatchResult
   fields.ts                     known / unknown / conflict, evidence merging, completeness
   dates.ts  money.ts            deterministic deadline and amount parsing (original wording kept)
+  readiness.ts  ics.ts          bid readiness steps; calendar file for deadlines
   scoring.ts                    weighted aggregation, min–max normalisation, coverage
   dedup.ts                      provider-independent identity and merging
   modules/{tenders,sponsors,suppliers,expansion}.ts   query schema, filters, ranking, columns, statuses
@@ -43,6 +44,9 @@ src/services/opportunities/     workspace-scoped persistence
   search.ts                     orchestration: validate → limits → providers → dedupe → filter → rank → store
   items.ts                      saved items, statuses, notes, lists, enrichment
   export.ts  profile.ts  usage.ts
+  board.ts                      bid board, one-tender readiness, calendar entries (two queries for any number of tenders)
+  decision.ts                   go / no-go: people only, stored per tender with reason and time
+  tender-index.ts               memory of open live notices (`live_tenders`), shared by the deployment
 src/app/opportunities/          pages, server actions, export route
 src/components/opportunities/   shared UI (also previewed at /design)
 src/brand/                      brand tokens and editable copy
@@ -106,7 +110,11 @@ The layers are separate on purpose:
 - **It does not use `stages=tender`.** In this review that filter returned only older-regime notices (legal basis
   `32014L0024`/`32014L0025`) and silently left out Procurement Act 2023 notices (`2023/54`) — 15 of 141 tender
   releases over two days. The official docs describe `stages` only as “stage of the contracting process”.
-- **Not covered:** tenders published before the window and not updated since; notices only on Contracts Finder or
+- **Remembered notices:** open tenders found by any live search are kept in `live_tenders` until their deadline passes
+  (45 days when none was published). Later searches add up to 1,500 of them, apply updates, and drop notices whose
+  newest release is an award, contract or cancellation. A remembered notice is shown as it stood when last read; if it
+  was awarded in a period no search read, it can still appear until its deadline. If the table is missing, the search still works.
+- **Not covered:** tenders no search has read (published before the first search and not updated since); notices only on Contracts Finder or
   devolved portals (Public Contracts Scotland, Sell2Wales, eTendersNI); private-sector RFPs; other countries.
   Procurement Act notices marked “below threshold” *are* published on Find a Tender and are included.
 - **Measured on 9 Oct 2026** (real API, default settings): the whole 3-day window was 1,368 releases in 14 pages,
@@ -115,8 +123,8 @@ The layers are separate on purpose:
   next to results (including when there are none), and on the Sources page. An empty live result says it is not
   evidence that no relevant tenders exist.
 - Pages are cached for 30 minutes (shared `source_cache` table). Switch off with `OPP_LIVE_FIND_A_TENDER=off`.
-- **Broader coverage needs** a background sync rather than read-at-search-time: a scheduled job (e.g. a Cloudflare
-  Cron Trigger) that pages the API with `updatedFrom` incrementally and keeps a local index of open notices,
+- **Full coverage still needs** a background sync, so there are no gaps when nobody searches for a few days: a scheduled job (e.g. a Cloudflare
+  Cron Trigger) that pages the API with `updatedFrom` incrementally and fills `live_tenders`,
   so every search covers *all* currently open tenders; plus Contracts Finder (legacy below-threshold, rate-limited)
   and devolved portals where they publish OCDS, then TED (EU) and SAM.gov (US) behind their own terms/keys.
   See `docs/LIVE-DATA-PLAN.md`.

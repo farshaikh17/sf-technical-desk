@@ -313,10 +313,10 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
 
             {module === "tenders" && (
               <>
-                <h3>Requirements</h3>
+                <h3>Bid</h3>
                 <p className="small">
-                  <Link href={`/opportunities/tenders/${id}/checklist${searchId ? `?search=${searchId}` : ""}`}>
-                    Open requirements checklist →
+                  <Link href={`/opportunities/tenders/${id}/summary${searchId ? `?search=${searchId}` : ""}`}>
+                    Decide go / no-go and see the bid summary
                   </Link>
                 </p>
               </>

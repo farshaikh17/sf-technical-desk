@@ -17,6 +17,7 @@ import { addDocument, deleteDocument, importDocumentsFromFields, updateDocumentS
 import { addBoqItem, deleteBoqItem, getBoq, importBoqCsv, loadSampleEngineeringBoq, saveCostingSettings, updateBoqItemRate } from "@/services/opportunities/boq";
 import { addQuote, deleteQuote, getQuotes, updateQuoteStatus, type QuoteStatus } from "@/services/opportunities/quotes";
 import { getItem } from "@/services/opportunities/items";
+import { setDecision } from "@/services/opportunities/decision";
 
 const str = (f: FormData, k: string) => {
   const v = f.get(k);
@@ -86,6 +87,16 @@ export async function statusAction(id: string, f: FormData) {
   await act(safeNext(f.get("back")), async () => {
     const r = await setStatus(await getCtx(), id, str(f, "status"));
     return `Status set: ${r.status}`;
+  });
+}
+
+/** Go / no-go on a tender (a person's decision; see services/opportunities/decision.ts). */
+export async function decisionAction(id: string, f: FormData) {
+  await act(safeNext(f.get("back")), async () => {
+    const d = str(f, "decision");
+    if (d !== "bid" && d !== "no_bid" && d !== "reopen") throw new Error("Choose Bid or No bid.");
+    await setDecision(await getCtx(), id, d === "reopen" ? null : d, str(f, "reason"));
+    return d === "bid" ? "Decision recorded: bid" : d === "no_bid" ? "Decision recorded: no bid" : "Decision reopened";
   });
 }
 
