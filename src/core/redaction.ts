@@ -2,12 +2,13 @@
  * Data classification + redaction for anything that leaves the app.
  *
  * Every exportable column has a class:
- *  - public:     safe to share
+ *  - public:     safe to share as it is (record numbers, dates, published amounts)
  *  - internal:   shareable after scrubbing
  *  - restricted: never in shared output (private notes)
  *
  * On top of dropping restricted columns, shared output is scrubbed of any email address or phone
- * number (and of any extra terms the caller passes).
+ * number (and of any extra terms the caller passes). Web links are left whole: a notice number inside
+ * a link isn't a phone number.
  */
 
 export type DataClass = "public" | "internal" | "restricted";
@@ -18,12 +19,27 @@ const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 // 7+ digit sequences with common separators, e.g. +1 (305) 555-0100, 305.555.0100
 const PHONE = /(?:\+?\d[\s().-]*){7,}\d/g;
 
+const LINK = /https?:\/\/[^\s"'<>|]+/gi;
+// Links that are themselves a phone number.
+const CONTACT_LINK = /^https?:\/\/(?:[^/]*\.)?(?:wa\.me|whatsapp\.com|t\.me)\//i;
+
+function scrubPhones(text: string): string {
+  const scrub = (s: string) => s.replace(PHONE, (m) => (/\d{4}-\d{2}-\d{2}/.test(m) ? m : REDACTED));
+  let out = "";
+  let at = 0;
+  for (const m of text.matchAll(LINK)) {
+    out += scrub(text.slice(at, m.index)) + (CONTACT_LINK.test(m[0]) ? scrub(m[0]) : m[0]);
+    at = m.index + m[0].length;
+  }
+  return out + scrub(text.slice(at));
+}
+
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function scrubText(text: string, identityTerms: readonly string[]): string {
-  let out = text.replace(EMAIL, REDACTED).replace(PHONE, (m) => (/\d{4}-\d{2}-\d{2}/.test(m) ? m : REDACTED));
+  let out = scrubPhones(text.replace(EMAIL, REDACTED));
   for (const term of identityTerms) {
     const t = term.trim();
     if (t.length < 2) continue;
@@ -58,7 +74,7 @@ export function redactRow(
   for (const [k, v] of Object.entries(row)) {
     const cls = classes[k] ?? "restricted";
     if (cls === "restricted") continue;
-    out[k] = scrubValue(v, identityTerms);
+    out[k] = cls === "public" ? v : scrubValue(v, identityTerms);
   }
   return out;
 }

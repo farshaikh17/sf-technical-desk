@@ -7,6 +7,7 @@ import {
   newSessionToken,
   ownerSetupProblem,
   OWNER_ID,
+  reserveTry,
   resetMemberPassword,
   sessionUser,
   setMemberStatus,
@@ -57,6 +58,17 @@ describe("owner", () => {
     expect(await sessionUser(db, token)).toBeNull();
     expect((await signIn(db, OWNER.email, OWNER.password, "ip")).ok).toBe(false);
     expect((await signIn(db, OWNER.email, "a brand new owner password", "ip")).ok).toBe(true);
+  });
+
+  it("when the owner's email belongs to a member, the owner gets in and the member account is switched off", async () => {
+    const { db, owner } = await ownerIn();
+    const { user, password } = await addMember(db, owner, { email: "anna@example.com", name: "Anna" });
+    const token = await newSessionToken(db, user);
+    process.env.OWNER_EMAIL = "anna@example.com";
+    expect((await signIn(db, "anna@example.com", password, "ip")).ok).toBe(false);
+    expect(await signIn(db, "anna@example.com", OWNER.password, "ip")).toMatchObject({ ok: true, user: { id: OWNER_ID, email: "anna@example.com" } });
+    expect(await getUser(db, user.id)).toMatchObject({ name: "Anna", status: "disabled", email: expect.stringMatching(/@member\.invalid$/) });
+    expect(await sessionUser(db, token)).toBeNull();
   });
 
   it("without owner settings nobody can become owner by visiting first", async () => {
@@ -127,5 +139,17 @@ describe("guessing protection", () => {
     for (let i = 0; i < 10; i++) expect((await signIn(db, OWNER.email, `wrong password ${i}`, "6.6.6.6")).ok).toBe(false);
     expect(await signIn(db, OWNER.email, OWNER.password, "6.6.6.6")).toMatchObject({ ok: false, reason: "throttled" });
     expect((await signIn(db, OWNER.email, OWNER.password, "7.7.7.7")).ok).toBe(true);
+  });
+
+  it("one email gets 100 tries an hour over all connections, except where that person has signed in before", async () => {
+    const { db } = await testCtx();
+    const t0 = 1_800_000_000_000;
+    expect((await signIn(db, OWNER.email, OWNER.password, "7.7.7.7")).ok).toBe(true);
+    const email = "owner@example.com";
+    for (let i = 0; i < 100; i++) expect(await reserveTry(db, email, `10.0.0.${i}`, t0)).toBe(true);
+    expect(await reserveTry(db, email, "10.0.1.1", t0 + 1000)).toBe(false);
+    expect(await reserveTry(db, email, "7.7.7.7", t0 + 1000)).toBe(true);
+    expect(await reserveTry(db, "other@example.com", "10.0.1.1", t0 + 1000)).toBe(true);
+    expect(await reserveTry(db, email, "10.0.1.2", t0 + 3_700_000)).toBe(true);
   });
 });

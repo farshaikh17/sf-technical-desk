@@ -10,7 +10,7 @@
  * the person's sign-out counter, so a password change, reset or switch-off ends their sessions at once.
  */
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, like, ne, sql } from "drizzle-orm";
 import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { Db } from "@/db/client";
@@ -115,6 +115,17 @@ export async function listUsers(db: Db): Promise<UserRow[]> {
 }
 
 /**
+ * The owner's email may already belong to a team member (say, a member who becomes the owner). Emails are
+ * unique, so that member account is switched off and gives the address up; its history stays.
+ */
+async function freeOwnerEmail(db: Db, email: string): Promise<void> {
+  await db
+    .update(users)
+    .set({ email: sql`'replaced-' || ${users.id} || '@member.invalid'`, status: "disabled", sessionEpoch: sql`${users.sessionEpoch} + 1`, updatedAt: nowIso() })
+    .where(and(eq(users.email, email), ne(users.id, OWNER_ID)));
+}
+
+/**
  * Make sure the owner's row matches the environment. The row stores a fingerprint of OWNER_PASSWORD;
  * when the password or email changes, the sign-out counter is bumped so old sessions stop working.
  */
@@ -122,6 +133,7 @@ async function syncOwner(db: Db, cfg: OwnerConfig): Promise<UserRow> {
   await ensureWorkspace(db);
   const fingerprint = `env:${sha(`${cfg.email}\n${cfg.password}`)}`;
   const existing = await getUser(db, OWNER_ID);
+  if (existing?.passwordHash !== fingerprint || existing.email !== cfg.email) await freeOwnerEmail(db, cfg.email);
   if (!existing) {
     await db
       .insert(users)
@@ -142,27 +154,62 @@ async function syncOwner(db: Db, cfg: OwnerConfig): Promise<UserRow> {
 // someone guessing from elsewhere can't lock the real person out. Reserved atomically before checking.
 const FREE_TRIES = 10;
 const WAIT_MS = 60_000;
+// Across all connections together, one email gets this many tries an hour. A connection that person has
+// signed in from before isn't held to it, so a guesser still can't shut them out where they normally work.
+const EMAIL_TRIES = 100;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
 const triesKey = (email: string, ip: string) => `auth.tries:${sha(`${email}|${ip}`).slice(0, 32)}`;
+
+const emailKey = (email: string) => `auth.tries:all:${sha(email).slice(0, 32)}`;
 
 export async function reserveTry(db: Db, email: string, ip: string, now = Date.now()): Promise<boolean> {
   await ensureWorkspace(db);
+  return (await reserveForConnection(db, email, ip, now)) && (await reserveForEmail(db, email, ip, now));
+}
+
+async function reserveForEmail(db: Db, email: string, ip: string, now: number): Promise<boolean> {
+  const seen = (await readSetting(db, triesKey(email, ip))) as { ok?: number } | undefined;
+  if (ip !== "unknown" && seen?.ok) return true;
+  const at = sql`coalesce(json_extract(${settings.value}, '$.at'), 0)`;
+  const n = sql`coalesce(json_extract(${settings.value}, '$.n'), 0)`;
+  const rows = await db
+    .insert(settings)
+    .values({ workspaceId: DEFAULT_WORKSPACE_ID, key: emailKey(email), value: { n: 1, at: now } })
+    .onConflictDoUpdate({
+      target: [settings.workspaceId, settings.key],
+      // "at" is when the hour started.
+      set: { value: sql`case when ${at} < ${now - HOUR_MS} then json_object('n', 1, 'at', ${now}) else json_object('n', ${n} + 1, 'at', ${at}) end` },
+      setWhere: sql`${n} < ${EMAIL_TRIES} or ${at} < ${now - HOUR_MS}`,
+    })
+    .returning({ key: settings.key });
+  return rows.length === 1;
+}
+
+async function reserveForConnection(db: Db, email: string, ip: string, now: number): Promise<boolean> {
   const rows = await db
     .insert(settings)
     .values({ workspaceId: DEFAULT_WORKSPACE_ID, key: triesKey(email, ip), value: { n: 1, at: now } })
     .onConflictDoUpdate({
       target: [settings.workspaceId, settings.key],
-      set: { value: sql`json_object('n', coalesce(json_extract(${settings.value}, '$.n'), 0) + 1, 'at', ${now})` },
+      set: { value: sql`json_set(${settings.value}, '$.n', coalesce(json_extract(${settings.value}, '$.n'), 0) + 1, '$.at', ${now})` },
       setWhere: sql`coalesce(json_extract(${settings.value}, '$.n'), 0) < ${FREE_TRIES} or coalesce(json_extract(${settings.value}, '$.at'), 0) < ${now - WAIT_MS}`,
     })
     .returning({ key: settings.key });
   return rows.length === 1;
 }
 
-async function clearTries(db: Db, email: string, ip: string) {
+/** After a good sign-in: start this connection's count again, remember it, and drop counters nobody needs any more. */
+async function clearTries(db: Db, email: string, ip: string, now = Date.now()) {
   await db
     .update(settings)
-    .set({ value: { n: 0, at: Date.now() } })
+    .set({ value: { n: 0, at: now, ok: 1 } })
     .where(and(eq(settings.workspaceId, DEFAULT_WORKSPACE_ID), eq(settings.key, triesKey(email, ip))));
+  const at = sql`coalesce(json_extract(${settings.value}, '$.at'), 0)`;
+  const remembered = sql`json_extract(${settings.value}, '$.ok') is not null`;
+  await db
+    .delete(settings)
+    .where(and(eq(settings.workspaceId, DEFAULT_WORKSPACE_ID), like(settings.key, "auth.tries:%"), sql`${at} < case when ${remembered} then ${now - 90 * DAY_MS} else ${now - DAY_MS} end`));
 }
 
 export type SignInResult = { ok: true; user: UserRow } | { ok: false; reason: "throttled" | "wrong" | "setup" };

@@ -7,7 +7,8 @@ import { TenderBidTabs } from "@/components/opportunities/tender-tabs";
 import { Banner, Chip, DemoBanner, ExtLink, FieldRow, ModeChip, ScoreBreakdown, ScoreRing, StatusChip } from "@/components/opportunities/ui";
 import { BackLink, Flash, one, type SearchParams } from "@/components/ui";
 import { fmtWhen } from "@/components/format";
-import { checkDeadline, fmtDate, type Deadline } from "@/core/opportunities/dates";
+import { checkDeadline, fmtDate } from "@/core/opportunities/dates";
+import { deadlineOf } from "@/core/opportunities/modules/tenders";
 import { completeness, sourcesOf, valueOf } from "@/core/opportunities/fields";
 import { moduleDef } from "@/core/opportunities/modules";
 import { suggestedAngle, sponsorQuery } from "@/core/opportunities/modules/sponsors";
@@ -58,7 +59,8 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
   const comp = completeness(it.fields, def.keyFields);
   const ai = aiEnrichmentStatus();
   const enr = row.enrichment as { summary?: string; keyPoints?: string[]; caveats?: string[]; model?: string; generatedAt?: string } | null;
-  const deadline = module === "tenders" ? (valueOf(it.fields.deadline) as Deadline | null) : null;
+  const deadline = module === "tenders" ? deadlineOf(it) : null;
+  const toTakePart = !!deadline && valueOf(it.fields.deadline) === null;
   const dl = module === "tenders" ? checkDeadline(deadline) : null;
   const angle = module === "sponsors" && search ? suggestedAngle(it, sponsorQuery.parse(search.query)) : null;
   const statusOptions = [{ value: "", label: "Not saved" }, ...def.statuses.map((s) => ({ value: s.id, label: s.label }))];
@@ -94,7 +96,7 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
       <div className="op-detail">
         <div>
           {dl && (
-            <Banner tone={dl.status === "passed" ? "bad" : dl.status === "open" ? "ok" : "warn"} title={`Deadline: ${dl.label}`}>
+            <Banner tone={dl.status === "passed" ? "bad" : dl.status === "open" ? "ok" : "warn"} title={`${toTakePart ? "Deadline to ask to take part" : "Deadline"}: ${dl.label}`}>
               <p style={{ margin: ".2rem 0" }}>
                 {deadline ? (
                   <>

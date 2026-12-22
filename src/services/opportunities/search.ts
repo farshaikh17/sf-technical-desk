@@ -11,11 +11,11 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { assertCan } from "@/core/permissions";
-import { dedupe } from "@/core/opportunities/dedup";
+import { dedupe, mergeOlder } from "@/core/opportunities/dedup";
 import { moduleDef } from "@/core/opportunities/modules";
 import { firstIssue } from "@/core/opportunities/query";
 import { byScore } from "@/core/opportunities/scoring";
-import type { DataMode, MatchResult, ModuleId, NormalizedItem, ProviderRun, SearchStatus } from "@/core/opportunities/types";
+import type { DataMode, Fields, Link, MatchResult, ModuleId, NormalizedItem, ProviderRun, SearchStatus } from "@/core/opportunities/types";
 import { chunkRows } from "@/db/client";
 import { oppItems, oppResults, oppSearches, type OppSearchRow } from "@/db/schema";
 import { safeGetJson } from "@/sources/opportunities/safe-fetch";
@@ -157,7 +157,7 @@ export async function runSearch(ctx: Ctx, module: ModuleId, raw: Raw, deps: Sear
 
   const profile = await getProfile(ctx);
   const rankCtx = { now, profile };
-  const items = dedupe(found).filter((it) => def.keep(it, query, rankCtx));
+  const items = (await withStored(ctx, module, mode, dedupe(found))).filter((it) => def.keep(it, query, rankCtx));
   const matches = def.rank(items, query, rankCtx);
   const ranked = items.map((item, i) => ({ item, match: matches[i] })).sort(byScore);
 
@@ -169,6 +169,37 @@ export async function runSearch(ctx: Ctx, module: ModuleId, raw: Raw, deps: Sear
     for (const chunk of chunkRows(rows)) await ctx.db.insert(oppResults).values(chunk);
   }
   return out;
+}
+
+/** Fill what this search didn't return from what is already stored about the same records. */
+async function withStored(ctx: Ctx, module: ModuleId, mode: DataMode, items: NormalizedItem[]): Promise<NormalizedItem[]> {
+  if (!items.length) return items;
+  const rows = await ctx.db
+    .select({
+      dedupKey: oppItems.dedupKey,
+      provider: oppItems.provider,
+      title: oppItems.title,
+      subtitle: oppItems.subtitle,
+      sourceUrl: oppItems.sourceUrl,
+      publishedAt: oppItems.publishedAt,
+      fields: oppItems.fields,
+      links: oppItems.links,
+    })
+    .from(oppItems)
+    .where(
+      and(
+        eq(oppItems.workspaceId, ctx.workspaceId),
+        eq(oppItems.module, module),
+        eq(oppItems.mode, mode),
+        // The whole list as one bound value (D1 allows 100 per query).
+        sql`${oppItems.dedupKey} in (select value from json_each(${JSON.stringify(items.map((i) => i.key))}))`,
+      ),
+    );
+  const stored = new Map(rows.map((r) => [r.dedupKey, r]));
+  return items.map((it) => {
+    const old = stored.get(it.key);
+    return old ? mergeOlder(it, { ...old, fields: old.fields as unknown as Fields, links: old.links as Link[] }) : it;
+  });
 }
 
 /** Upsert items by (workspace, module, mode, dedup key); keeps the user's saved state, status and notes. */

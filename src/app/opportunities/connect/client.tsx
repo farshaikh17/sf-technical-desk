@@ -1,16 +1,15 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useSyncExternalStore } from "react";
 import { disableMcpKeyAction, rotateMcpKeyAction } from "./actions";
+
+/** This page's own address: it never changes while the page is open. */
+const noChanges = () => () => {};
 
 export function McpKeyControls({ configured, updatedAt }: { configured: boolean; updatedAt: string | null }) {
   const [rotState, rotAction, rotPending] = useActionState(rotateMcpKeyAction, {});
   const [disState, disAction, disPending] = useActionState(disableMcpKeyAction, {});
-  const [origin, setOrigin] = useState("https://sf-technical-desk.farshaikh17.workers.dev");
-
-  useEffect(() => {
-    setOrigin(window.location.origin);
-  }, []);
+  const origin = useSyncExternalStore(noChanges, () => window.location.origin, () => "https://sf-technical-desk.farshaikh17.workers.dev");
 
   const token = rotState?.token;
   const displayToken = token ?? "<YOUR_MCP_KEY>";

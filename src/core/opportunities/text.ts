@@ -4,14 +4,20 @@ const STOP = new Set(
   "a an and are as at be by for from has have in into is it its of on or our the their this to was we will with you your services service".split(" "),
 );
 
+/** Information technology. Kept in capitals so it is never confused with the pronoun "it", which is ignored. */
+const IT = "IT";
+
 export function tokens(s: string | null | undefined): string[] {
   return (s ?? "")
-    .toLowerCase()
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
-    .split(/[^a-z0-9+#]+/)
+    .split(/[^A-Za-z0-9+#]+/)
+    .map((t) => (t === IT ? IT : t.toLowerCase()))
     .filter((t) => t.length > 1 && !STOP.has(t));
 }
+
+/** Words of a phrase someone searches for. Nobody searches for the pronoun, so "it support" means IT support. */
+const wantedTokens = (phrase: string) => tokens(phrase.replace(/\bit\b/gi, IT));
 
 /** A light stem so "consulting"/"consultancy"/"consultant" meet. */
 export function stem(t: string): string {
@@ -28,8 +34,11 @@ export function phrases(s: string | string[] | null | undefined): string[] {
 export function matchedPhrases(text: string, wanted: string[]): string[] {
   const have = new Set(tokens(text).map(stem));
   return wanted.filter((p) => {
-    const ws = tokens(p).map(stem);
-    return ws.length > 0 && ws.every((w) => have.has(w));
+    const ws = wantedTokens(p).map(stem);
+    if (ws.length) return ws.every((w) => have.has(w));
+    // Only everyday words, e.g. "services": look for the phrase itself.
+    const plain = p.trim().toLowerCase().replace(/s$/, "");
+    return !!plain && new RegExp(`\\b${plain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}s?\\b`, "i").test(text);
   });
 }
 

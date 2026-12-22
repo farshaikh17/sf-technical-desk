@@ -1,7 +1,9 @@
 /** Opportunities services: search persistence, provenance, demo/live separation, isolation, export, safety. */
 import { describe, expect, it } from "vitest";
 import { ensureWorkspace } from "@/services/context";
+import { moduleDef } from "@/core/opportunities/modules";
 import { tenderQuery } from "@/core/opportunities/modules/tenders";
+import { EMPTY_PROFILE } from "@/core/opportunities/module";
 import type { NormalizedItem } from "@/core/opportunities/types";
 import type { Ctx } from "@/services/context";
 import { exportItems, DEMO_LABEL } from "@/services/opportunities/export";
@@ -22,7 +24,7 @@ import { getProfile, saveProfile } from "@/services/opportunities/profile";
 import { recentSearches, runSearch, SearchInputError } from "@/services/opportunities/search";
 import { UsageLimitError } from "@/services/opportunities/usage";
 import { unsupportedFigures, summarizeRecord } from "@/sources/opportunities/ai-enricher";
-import { findATender, normalizeRelease } from "@/sources/opportunities/find-a-tender";
+import { findATender, normalizeProcess, normalizeRelease } from "@/sources/opportunities/find-a-tender";
 import { checkUrl, isPrivateAddress, safeGetText, UnsafeUrlError } from "@/sources/opportunities/safe-fetch";
 import type { Provider } from "@/sources/opportunities/types";
 import { toCsv } from "@/services/csv";
@@ -303,6 +305,64 @@ describe("Find a Tender (live) normalisation", () => {
     expect(findATender.attribution).toMatch(/Open Government Licence/);
     const zero = normalizeRelease({ ...SAMPLE_RELEASE, tender: { ...SAMPLE_RELEASE.tender, value: { amount: 0, currency: "GBP" } } }, NOW);
     expect(zero.fields.budget).toMatchObject({ state: "unknown", note: expect.stringMatching(/Published as 0/) });
+  });
+
+  it("reads take-part deadlines, VAT-inclusive values, lot criteria, suitability and contract dates", () => {
+    const it = normalizeRelease(
+      {
+        ...SAMPLE_RELEASE,
+        tender: {
+          title: "Two-stage works",
+          expressionOfInterestDeadline: "2026-10-30T12:00:00Z",
+          value: { amountGross: 120000, currency: "GBP" },
+          lots: [{ title: "Lot A", contractPeriod: { startDate: "2027-01-01T00:00:00Z", endDate: "2029-01-01T00:00:00Z" }, selectionCriteria: { criteria: [{ type: "economic", description: "Turnover", minimum: "£1m" }] }, suitability: { sme: true } }],
+        },
+      },
+      NOW,
+    );
+    expect(it.fields.deadline.state).toBe("unknown");
+    expect(it.fields.participationDeadline.raw).toBe("2026-10-30T12:00:00Z");
+    expect(it.fields.budget).toMatchObject({ value: { min: 120000 }, note: expect.stringMatching(/including VAT/) });
+    expect(it.fields.eligibility.value).toEqual(["economic: Turnover Minimum: £1m"]);
+    expect(it.fields.suitableFor.value).toEqual(["Small and medium-sized enterprises"]);
+    expect(it.fields.contractPeriod.value).toEqual(["2027-01-01 to 2029-01-01"]);
+    const def = moduleDef("tenders");
+    expect(def.columns.find((c) => c.key === "deadline")!.text(it)).toMatch(/^Ask to take part by 30 Oct/);
+    const q = tenderQuery.parse({});
+    const later = { now: new Date("2026-11-05T00:00:00Z"), profile: EMPTY_PROFILE };
+    expect(def.keep(it, q, later)).toBe(false);
+  });
+
+  it("a short update keeps what the notice said before, and a cancellation is labelled and unscored", async () => {
+    const upd = { ...SAMPLE_RELEASE, id: "000009-2026", date: "2026-10-08T09:00:00Z", tag: ["tenderUpdate"], tender: { tenderPeriod: { endDate: "2026-11-20T12:00:00Z" } } };
+    const it = normalizeProcess([upd, SAMPLE_RELEASE], NOW);
+    expect(it.title).toBe("Website accessibility audit");
+    expect(it.sourceUrl).toMatch(/000009-2026$/);
+    expect(it.fields.deadline.raw).toBe("2026-11-20T12:00:00Z");
+    expect(it.fields.budget.evidence[0].sourceUrl).toMatch(/000001-2026$/);
+    for (const status of [undefined, "complete"]) {
+      const gone = normalizeProcess([{ ...upd, tag: ["tenderCancellation"], tender: { status } }, SAMPLE_RELEASE], NOW);
+      expect(gone.fields.noticeStatus.value).toBe("cancelled");
+      const m = moduleDef("tenders").rank([gone], tenderQuery.parse({ keywords: "website" }), { now: NOW, profile: EMPTY_PROFILE })[0];
+      expect(m).toMatchObject({ score: null, excluded: "Source status: cancelled" });
+    }
+  });
+
+  it("searching again never replaces stored facts with gaps", async () => {
+    const ctx = await testCtx();
+    await runSearch(ctx, "tenders", { mode: "live" }, { now: NOW, providers: [fakeLive([normalizeRelease(SAMPLE_RELEASE, NOW)])] });
+    const thin = normalizeRelease({ ...SAMPLE_RELEASE, id: "000009-2026", tag: ["tenderUpdate"], tender: { description: "Clarified scope" } }, NOW);
+    // The keyword is only in the stored title: the record is still found.
+    const out = await runSearch(ctx, "tenders", { mode: "live", keywords: "accessibility" }, { now: NOW, providers: [fakeLive([thin])] });
+    const rows = (await searchResults(ctx, out.searchId))!.rows;
+    expect(rows).toHaveLength(1);
+    const item = toNormalized(rows[0].item);
+    expect(item.title).toBe("Website accessibility audit");
+    expect(item.fields.budget).toMatchObject({ state: "known", value: { min: 40000 } });
+    expect(item.fields.summary.value).toBe("Clarified scope");
+    const csv = await exportItems(ctx, "tenders", { searchId: out.searchId }, "shared");
+    expect(csv.rows[0]["Source URL"]).toBe("https://www.find-tender.service.gov.uk/Notice/000009-2026");
+    expect(csv.rows[0]["Notice reference"]).toBe("000009-2026");
   });
 
   it("reads every notice type (no stages filter), keeps only processes still at tender stage, caps pages, and caches", async () => {

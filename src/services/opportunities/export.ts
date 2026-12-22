@@ -17,6 +17,11 @@ import { listNotes, listSaved, searchResults, toNormalized } from "./items";
 
 export const DEMO_LABEL = "DEMO — fictional data";
 
+/** Record numbers, dates and money: long digits here are never a phone number, so the shared copy keeps them. */
+const PLAIN_COLUMNS = new Set(["Id", "Retrieved at", "Published at", "Notice reference", "Published", "Budget / estimated value", "Budget / estimated value — original wording"]);
+
+const classOf = (column: string): DataClass => (column === "Notes" ? "restricted" : PLAIN_COLUMNS.has(column) ? "public" : "internal");
+
 export type ExportSource = { searchId: string } | { listId: string } | { saved: true; status?: string };
 
 function rowFor(item: OppItemRow, match: MatchResult | null, notes: string): Record<string, unknown> {
@@ -77,7 +82,7 @@ export async function exportItems(ctx: Ctx, module: ModuleId, source: ExportSour
   for (const e of entries) {
     const notes = mode === "internal" ? (await listNotes(ctx, e.item.id)).map((n) => `[${n.createdAt.slice(0, 10)}] ${n.body}`).join("\n") : "";
     const row = rowFor(e.item, e.match, notes);
-    const classes: Record<string, DataClass> = Object.fromEntries(Object.keys(row).map((k) => [k, k === "Notes" ? "restricted" : "internal"]));
+    const classes: Record<string, DataClass> = Object.fromEntries(Object.keys(row).map((k) => [k, classOf(k)]));
     rows.push(redactRow(row, classes, mode, terms));
   }
   const demo = entries.some((e) => e.item.mode === "demo");

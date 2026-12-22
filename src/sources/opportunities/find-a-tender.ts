@@ -16,6 +16,7 @@
  *    coarse filter only.
  *  - A contracting process is kept only if its newest release in the window is a tender, tender
  *    update or cancellation — so a process that has moved on to award/contract isn't shown as open.
+ *    Its tender releases in the window are read together: an update often repeats only what changed.
  *  - A tender published earlier and not updated within the window is NOT seen. Notices published only
  *    on Contracts Finder or devolved portals, and private-sector RFPs, are not included. (Procurement
  *    Act notices marked "below threshold" do appear on Find a Tender and are included.)
@@ -23,7 +24,7 @@
  */
 import { z } from "zod";
 import { parseDeadline } from "@/core/opportunities/dates";
-import { itemKey } from "@/core/opportunities/dedup";
+import { itemKey, mergeOlder } from "@/core/opportunities/dedup";
 import { fromSource, known, unknown } from "@/core/opportunities/fields";
 import type { Money } from "@/core/opportunities/money";
 import type { TenderQuery } from "@/core/opportunities/modules/tenders";
@@ -78,7 +79,24 @@ const region = (code: string | undefined | null) => {
   return name ? `${code} (${name})` : code === "UK" ? "United Kingdom" : code;
 };
 
-const Value = z.object({ amount: z.number().nullish(), currency: z.string().nullish() }).partial();
+const Value = z.object({ amount: z.number().nullish(), amountGross: z.number().nullish(), currency: z.string().nullish() }).partial();
+const Selection = z
+  .object({
+    description: z.string().nullish(),
+    criteria: z.array(z.object({ type: z.string().nullish(), description: z.string().nullish(), minimum: z.string().nullish() }).partial()).nullish(),
+  })
+  .partial();
+const Period = z.object({ startDate: z.string().nullish(), endDate: z.string().nullish(), durationInDays: z.number().nullish() }).partial();
+const Lot = z
+  .object({
+    title: z.string().nullish(),
+    description: z.string().nullish(),
+    value: Value.nullish(),
+    contractPeriod: Period.nullish(),
+    selectionCriteria: Selection.nullish(),
+    suitability: z.object({ sme: z.boolean().nullish(), vcse: z.boolean().nullish() }).partial().nullish(),
+  })
+  .partial();
 const Release = z
   .object({
     ocid: z.string(),
@@ -115,14 +133,17 @@ const Release = z
               .partial(),
           )
           .nullish(),
-        lots: z.array(z.object({ title: z.string().nullish(), description: z.string().nullish() }).partial()).nullish(),
+        lots: z.array(Lot).nullish(),
         value: Value.nullish(),
         tenderPeriod: z.object({ endDate: z.string().nullish() }).partial().nullish(),
         enquiryPeriod: z.object({ endDate: z.string().nullish() }).partial().nullish(),
+        /** Two-stage procedures: when to ask to take part. */
+        expressionOfInterestDeadline: z.string().nullish(),
+        contractPeriod: Period.nullish(),
         submissionMethod: z.array(z.string()).nullish(),
         submissionMethodDetails: z.string().nullish(),
         eligibilityCriteria: z.string().nullish(),
-        selectionCriteria: z.object({ criteria: z.array(z.object({ type: z.string().nullish(), description: z.string().nullish() }).partial()).nullish() }).partial().nullish(),
+        selectionCriteria: Selection.nullish(),
         documents: z.array(z.object({ documentType: z.string().nullish(), title: z.string().nullish(), url: z.string().nullish() }).partial()).nullish(),
       })
       .partial()
@@ -135,6 +156,47 @@ type ReleaseT = z.infer<typeof Release>;
 const Package = z.object({ releases: z.array(z.unknown()), links: z.object({ next: z.string().nullish() }).partial().nullish() }).passthrough();
 
 const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.map((x) => x?.trim()).filter((x): x is string => !!x))];
+
+type ValueT = z.infer<typeof Value>;
+
+/** Published amounts, before VAT where the notice gives both. 0 or less is a placeholder, not a budget. */
+function moneyOf(v: ValueT | null | undefined): { money: Money; vat: string } | null {
+  const net = typeof v?.amount === "number" && v.amount > 0 ? v.amount : null;
+  const gross = typeof v?.amountGross === "number" && v.amountGross > 0 ? v.amountGross : null;
+  const n = net ?? gross;
+  if (!v || n === null) return null;
+  const vat = net === null ? "including VAT" : gross !== null && gross !== net ? `excluding VAT; ${gross} including VAT` : "";
+  return { money: { raw: `${n} ${v.currency ?? ""}`.trim(), currency: v.currency ?? null, min: n, max: n, qualifier: "exact" }, vat };
+}
+
+function criteriaOf(s: z.infer<typeof Selection> | null | undefined): string[] {
+  return uniq([
+    s?.description,
+    ...(s?.criteria ?? []).map((c) => {
+      const text = uniq([c.description, c.minimum && `Minimum: ${c.minimum}`]).join(" ");
+      return text ? `${c.type ? `${c.type}: ` : ""}${text}` : null;
+    }),
+  ]);
+}
+
+function periodText(p: z.infer<typeof Period> | null | undefined): string | null {
+  const from = p?.startDate?.slice(0, 10);
+  const to = p?.endDate?.slice(0, 10);
+  const days = p?.durationInDays ? `${p.durationInDays} days` : "";
+  const dates = from && to ? `${from} to ${to}` : from ? `from ${from}` : to ? `until ${to}` : "";
+  return dates && days ? `${dates} (${days})` : dates || days || null;
+}
+
+const byLot = (lots: z.infer<typeof Lot>[], of: (l: z.infer<typeof Lot>) => string[]) => {
+  const all = lots.map((l) => of(l));
+  const same = all.every((x) => x.join("\n") === all[0]?.join("\n"));
+  return same ? (all[0] ?? []) : lots.flatMap((l, i) => all[i].map((x) => `${l.title?.trim() || `Lot ${i + 1}`}: ${x}`));
+};
+
+/** One contracting process from its tender releases, newest first: what the newest leaves out comes from the ones before it. */
+export function normalizeProcess(releases: ReleaseT[], now: Date): NormalizedItem {
+  return releases.slice(1).reduce((it, r) => mergeOlder(it, normalizeRelease(r, now)), normalizeRelease(releases[0], now));
+}
 
 export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
   const t = r.tender ?? {};
@@ -162,13 +224,29 @@ export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
   const deadline = parseDeadline(deadlineRaw);
   const clarRaw = t.enquiryPeriod?.endDate ?? null;
   const clar = parseDeadline(clarRaw);
-  // A published amount of 0 (or less) is a placeholder, not a budget — treat it as not stated.
-  const zeroValue = typeof t.value?.amount === "number" && t.value.amount <= 0;
-  const money: Money | null =
-    typeof t.value?.amount === "number" && t.value.amount > 0 ? { raw: `${t.value.amount} ${t.value.currency ?? ""}`.trim(), currency: t.value.currency ?? null, min: t.value.amount, max: t.value.amount, qualifier: "exact" } : null;
-  const eligibility = uniq([t.eligibilityCriteria, ...(t.selectionCriteria?.criteria ?? []).map((c) => (c.description ? `${c.type ? `${c.type}: ` : ""}${c.description}` : null))]);
+  const eoiRaw = t.expressionOfInterestDeadline ?? null;
+  const eoi = parseDeadline(eoiRaw);
+  const lots = t.lots ?? [];
+  // A single lot's value is the contract's value; several lots' values are listed with the scope instead.
+  const value = moneyOf(t.value) ?? (lots.length === 1 ? moneyOf(lots[0].value) : null);
+  const zeroValue = !value && [t.value?.amount, t.value?.amountGross].some((n) => typeof n === "number" && n <= 0);
+  const eligibility = uniq([t.eligibilityCriteria, ...criteriaOf(t.selectionCriteria), ...byLot(lots, (l) => criteriaOf(l.selectionCriteria))]);
+  const suitable = byLot(lots, (l) => {
+    const who = [l.suitability?.sme && "Small and medium-sized enterprises", l.suitability?.vcse && "Voluntary, community and social enterprises"].filter(Boolean);
+    return who.length ? [who.join("; ")] : [];
+  });
+  const period = uniq([periodText(t.contractPeriod), ...byLot(lots, (l) => uniq([periodText(l.contractPeriod)]))]);
+  // A cancellation notice often carries no status, or a misleading "complete".
+  const cancelled = (r.tag ?? []).includes("tenderCancellation");
+  const status = cancelled && !/cancel|withdraw|unsuccessful/i.test(t.status ?? "") ? "cancelled" : (t.status ?? null);
+  const statusQuote = cancelled ? uniq(["Cancellation notice", t.status && `status: ${t.status}`]).join(", ") : status;
   const docs = (t.documents ?? []).filter((d) => d.url && /^https:\/\//i.test(d.url));
-  const scope = uniq((t.lots ?? []).map((l) => [l.title, l.description].filter(Boolean).join(": "))).join("\n\n");
+  const scope = uniq(
+    lots.map((l) => {
+      const v = lots.length > 1 ? moneyOf(l.value) : null;
+      return [[l.title, l.description].filter(Boolean).join(": "), v && `Lot value: ${v.money.raw}${v.vat ? ` (${v.vat})` : ""}`].filter(Boolean).join("\n");
+    }),
+  ).join("\n\n");
   const submission = uniq([...(t.submissionMethod ?? []).map((s) => s.replace(/([a-z])([A-Z])/g, "$1 $2")), t.submissionMethodDetails]).join(" — ");
   const links: Link[] = [
     { label: "Original notice on Find a Tender", url: noticeUrl, kind: "notice" },
@@ -189,7 +267,7 @@ export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
     fields: {
       buyer: fromSource(buyer, ev(buyer)),
       reference: known(r.id, ev(r.id)),
-      noticeStatus: fromSource(t.status, ev(t.status ?? null), t.status, `As listed by Find a Tender on ${now.toISOString().slice(0, 10)}`),
+      noticeStatus: fromSource(status, ev(statusQuote), statusQuote, `As listed by Find a Tender on ${now.toISOString().slice(0, 10)}`),
       opportunityType: fromSource(t.mainProcurementCategory, ev(t.mainProcurementCategory ?? null)),
       procedure: fromSource(t.procurementMethodDetails, ev(t.procurementMethodDetails ?? null)),
       category: fromSource(categories, ev(categories.join(", "))),
@@ -198,11 +276,16 @@ export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
       scope: scope ? known(scope, ev(scope)) : unknown("No lot details published"),
       publishedOn: publishedAt ? known(publishedAt.slice(0, 10), ev(publishedAt), publishedAt) : unknown(),
       deadline: deadline ? known(deadline, ev(deadline.raw), deadline.raw, deadline.notes.join("; ") || undefined) : unknown("Deadline not published in the notice data"),
+      participationDeadline: eoi
+        ? known(eoi, ev(eoi.raw), eoi.raw, ["Ask to take part by this date; the date for the full tender comes later", ...eoi.notes].join("; "))
+        : unknown(),
       clarificationDeadline: clar ? known(clar, ev(clar.raw), clar.raw, clar.notes.join("; ") || undefined) : unknown(),
-      budget: money
-        ? known(money, ev(money.raw), money.raw, "Estimated value as published (OCDS tender.value) — not a guaranteed amount")
+      budget: value
+        ? known(value.money, ev(value.money.raw), value.money.raw, `Estimated value as published${value.vat ? ` (${value.vat})` : ""} — not a guaranteed amount`)
         : unknown(zeroValue ? "Published as 0 — treated as not stated" : "Budget not published"),
       eligibility: eligibility.length ? known(eligibility, ev(eligibility.join("\n"))) : unknown("Not published in the notice data — read the full notice"),
+      suitableFor: suitable.length ? known(suitable, ev(suitable.join("\n"))) : unknown("Not stated"),
+      contractPeriod: period.length ? known(period, ev(period.join("\n"))) : unknown("Not stated"),
       requiredDocuments: unknown("Not listed in the notice data — usually in the tender pack"),
       submissionMethod: submission ? known(submission, ev(submission)) : unknown("Not stated"),
       attachments: docs.length ? known(docs.map((d) => d.title ?? d.documentType ?? d.url!), ev(docs.map((d) => d.url).join("\n"), "Notice documents")) : unknown("No documents linked in the notice data"),
@@ -240,8 +323,8 @@ export const findATender: Provider<TenderQuery> = {
   available: () => (process.env.OPP_LIVE_FIND_A_TENDER === "off" ? { ok: false, reason: "Switched off by OPP_LIVE_FIND_A_TENDER=off" } : { ok: true }),
   search: async (_q, io) => {
     const warnings: string[] = [];
-    // Newest release per contracting process, whatever its type.
-    const newest = new Map<string, ReleaseT>();
+    // Every release read, per contracting process.
+    const processes = new Map<string, ReleaseT[]>();
     let url: string | undefined = firstUrl(io.now);
     let pages = 0;
     let read = 0;
@@ -265,15 +348,22 @@ export const findATender: Provider<TenderQuery> = {
           invalid++;
           continue;
         }
-        const prev = newest.get(r.data.ocid);
-        if (!prev || (r.data.date ?? "") > (prev.date ?? "")) newest.set(r.data.ocid, r.data);
+        const same = processes.get(r.data.ocid);
+        if (same) same.push(r.data);
+        else processes.set(r.data.ocid, [r.data]);
       }
       pages++;
       const next = pkg.data.links?.next ?? undefined;
       url = next && next.startsWith(`https://${HOST}/`) ? next : undefined;
     }
-    const tenders = [...newest.values()].filter((r) => (r.tag ?? []).some((t) => TENDER_TAGS.has(t)));
-    const movedOn = [...newest.values()].length - tenders.length;
+    const atTender = (r: ReleaseT) => (r.tag ?? []).some((t) => TENDER_TAGS.has(t));
+    const time = (r: ReleaseT) => Date.parse(r.date ?? "") || 0;
+    // The newest release, whatever its type, says which stage the process has reached.
+    const tenders = [...processes.values()]
+      .map((rs) => rs.sort((a, b) => time(b) - time(a)))
+      .filter((rs) => atTender(rs[0]))
+      .map((rs) => rs.filter(atTender));
+    const movedOn = processes.size - tenders.length;
     const capped = !!url;
     if (capped)
       warnings.push(
@@ -281,6 +371,6 @@ export const findATender: Provider<TenderQuery> = {
       );
     if (invalid) warnings.push(`${invalid} release${invalid > 1 ? "s" : ""} had an unexpected format and were skipped.`);
     const coverage = `Read ${read.toLocaleString("en-GB")} releases updated since ${windowStart(io.now).replace("T", " ").slice(0, 16)} UTC${capped ? " (stopped at the page limit)" : " (the whole window)"}; ${tenders.length} were open-stage tender notices, ${movedOn} processes were at another stage (planning, award or contract) and were left out.`;
-    return { items: tenders.map((r) => normalizeRelease(r, io.now)), warnings, cached: allCached, coverage };
+    return { items: tenders.map((rs) => normalizeProcess(rs, io.now)), warnings, cached: allCached, coverage };
   },
 };

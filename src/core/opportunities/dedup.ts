@@ -64,6 +64,49 @@ export function dedupe(items: NormalizedItem[]): NormalizedItem[] {
   return [...byKey.values()];
 }
 
+/**
+ * Join a new reading of a record with an earlier one. What the new reading states wins; what it leaves
+ * out keeps the earlier value (with its own evidence and date), so a short update never blanks a known
+ * fact. Statements from a source that isn't part of the new reading stay, as a conflict if they differ.
+ */
+export function mergeOlder(fresh: NormalizedItem, older: Pick<NormalizedItem, "provider" | "title" | "subtitle" | "sourceUrl" | "publishedAt" | "fields" | "links">): NormalizedItem {
+  const now = new Set(fresh.provider.split("+"));
+  const fields = { ...fresh.fields };
+  for (const [k, old] of Object.entries(older.fields)) {
+    const f = fields[k];
+    if (!f || f.state === "unknown") {
+      if (old.state !== "unknown" || !f) fields[k] = old;
+      continue;
+    }
+    const others = old.state === "unknown" ? null : fromOthers(old, now);
+    if (others) fields[k] = mergeField(f, others);
+  }
+  const links = [...fresh.links];
+  for (const l of older.links) if (!links.some((x) => x.url === l.url)) links.push(l);
+  return {
+    ...fresh,
+    provider: [...new Set([...now, ...older.provider.split("+")])].join("+"),
+    title: isUntitled(fresh.title) ? older.title : fresh.title,
+    subtitle: fresh.subtitle ?? older.subtitle,
+    sourceUrl: fresh.sourceUrl ?? older.sourceUrl,
+    publishedAt: fresh.publishedAt ?? older.publishedAt,
+    fields,
+    links,
+  };
+}
+
+const isUntitled = (t: string) => !t.trim() || t.startsWith("(untitled");
+
+/** The part of a field stated by providers outside `now`, or null when there is none. */
+function fromOthers(f: Field, now: Set<string>): Field | null {
+  const parts = (f.state === "conflict" && f.alternatives ? f.alternatives : [{ value: f.value, raw: f.raw, evidence: f.evidence }])
+    .map((p) => ({ ...p, evidence: p.evidence.filter((e) => !now.has(e.provider)) }))
+    .filter((p) => p.evidence.length);
+  if (!parts.length) return null;
+  const fields = parts.map((p): Field => ({ state: "known", ...p, ...(f.note && f.state === "known" ? { note: f.note } : {}), ...(f.meta ? { meta: f.meta } : {}) }));
+  return fields.length === 1 ? fields[0] : combine(...fields);
+}
+
 function mergeField(a: Field, b: Field): Field {
   if (a.state === "known" && b.state === "known" && Array.isArray(a.value) && Array.isArray(b.value)) {
     const seen = new Set(a.value.map((v) => JSON.stringify(v)));

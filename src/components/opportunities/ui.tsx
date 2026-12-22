@@ -67,7 +67,7 @@ export function ScoreRing({ match }: { match: MatchResult | null }) {
       <div className="ring" style={{ ["--p" as string]: score ?? 0 }}>
         <span aria-hidden="true">{score === null ? "–" : Math.round(score)}</span>
       </div>
-      <span className="sr-only">{score === null ? "No score: not enough data" : `Score ${Math.round(score)} out of 100`}, data coverage {cov}%</span>
+      <span className="sr-only">{score === null ? (match?.excluded ? `No score: ${match.excluded}` : "No score: not enough data") : `Score ${Math.round(score)} out of 100`}, data coverage {cov}%</span>
       <span className="cov" aria-hidden="true">
         {cov}% data
       </span>

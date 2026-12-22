@@ -1,7 +1,7 @@
 /** Pure logic for the opportunities product: deadlines, money, fields, scoring, ranking, dedup. */
 import { describe, expect, it } from "vitest";
 import { checkDeadline, deadlineInRange, parseDeadline } from "@/core/opportunities/dates";
-import { dedupe } from "@/core/opportunities/dedup";
+import { dedupe, mergeOlder } from "@/core/opportunities/dedup";
 import { combine, completeness, displayValue, known, unknown } from "@/core/opportunities/fields";
 import { EMPTY_PROFILE } from "@/core/opportunities/module";
 import { moneyFits, parseMoney } from "@/core/opportunities/money";
@@ -10,7 +10,9 @@ import { certificationScore, suppliers, supplierQuery } from "@/core/opportuniti
 import { recencyWeight, sponsors, sponsorQuery, suggestedAngle } from "@/core/opportunities/modules/sponsors";
 import { requiredCertifications, tenderQuery, tenders } from "@/core/opportunities/modules/tenders";
 import { aggregate, normalize } from "@/core/opportunities/scoring";
-import type { Evidence } from "@/core/opportunities/types";
+import { matchedPhrases } from "@/core/opportunities/text";
+import type { Evidence, NormalizedItem } from "@/core/opportunities/types";
+import { redactRow } from "@/core/redaction";
 import { demoBrandDirectory, demoPartnershipsIndex } from "@/sources/opportunities/demo/sponsors";
 import { demoSupplierDirectory, demoTradeCatalogue } from "@/sources/opportunities/demo/suppliers";
 import { demoTenderBulletin, demoTenderPortal } from "@/sources/opportunities/demo/tenders";
@@ -163,6 +165,7 @@ describe("tender matching", () => {
     expect(r.flags.join(" ")).toMatch(/still lists this as open/);
     const cancelled = items.find((i) => /cancelled/i.test(i.title))!;
     expect(tenders.rank([cancelled], tenderQuery.parse({}), { now: NOW, profile: EMPTY_PROFILE })[0].excluded).toMatch(/Cancelled/);
+    expect(tenders.rank([cancelled, tourism], tenderQuery.parse({}), { now: NOW, profile: { ...EMPTY_PROFILE, services: ["events"] } }).map((x) => x.score)).toEqual([null, null]);
   });
 
   it("keeps the published wording of critical fields and the conflicting budget from two portals", async () => {
@@ -281,5 +284,37 @@ describe("brands", () => {
     expect(css).toContain("--ok-bg:#e3f3ea;");
     expect(css).toContain("@media (prefers-color-scheme: dark)");
     expect(brandCss(BRANDS.meridian, ".preview")).toMatch(/^\.preview\{/);
+  });
+});
+
+describe("matching words", () => {
+  it("finds IT as a subject, never the word 'it'", () => {
+    expect(matchedPhrases("Managed IT services for schools", ["IT support", "IT", "it services"])).toEqual(["IT", "it services"]);
+    expect(matchedPhrases("Grounds upkeep: it includes support for parks", ["IT", "IT support"])).toEqual([]);
+    expect(matchedPhrases("Cleaning services", ["services"])).toEqual(["services"]);
+    expect(matchedPhrases("Cleaning materials", ["services"])).toEqual([]);
+  });
+});
+
+describe("shared copies", () => {
+  it("hide phone numbers and emails but keep links, record numbers and amounts whole", () => {
+    const row = { Id: "0198-1234-5678-9012", Text: "Call 0131 496 0000 or a@b.org, see https://x.example/Notice/123456789-2026 or https://wa.me/441314960000" };
+    const out = redactRow(row, { Id: "public", Text: "internal" }, "shared", []);
+    expect(out.Id).toBe(row.Id);
+    expect(out.Text).toBe("Call [REDACTED] or [REDACTED], see https://x.example/Notice/123456789-2026 or https://wa.me/[REDACTED]");
+  });
+});
+
+describe("joining readings of one record", () => {
+  const field = (value: string, provider: string) => known(value, { kind: "published" as const, provider, sourceUrl: null, retrievedAt: "", publishedAt: null, quote: null });
+  const item = (provider: string, fields: NormalizedItem["fields"], title = "T"): NormalizedItem => ({ module: "tenders", key: "k", provider, mode: "live", title, subtitle: null, sourceUrl: null, retrievedAt: "", publishedAt: null, fields, links: [] });
+  it("new facts win, gaps keep the earlier fact, and another source's disagreement stays", () => {
+    const older = item("a+b", { x: field("old", "a"), gap: field("kept", "a"), both: combine(field("a1", "a"), field("b1", "b")) }, "Real title");
+    const out = mergeOlder(item("a", { x: field("new", "a"), gap: unknown(), both: field("a2", "a") }, "(untitled notice)"), older);
+    expect(out.title).toBe("Real title");
+    expect(out.provider).toBe("a+b");
+    expect(out.fields.x).toMatchObject({ state: "known", value: "new" });
+    expect(out.fields.gap).toMatchObject({ state: "known", value: "kept" });
+    expect(out.fields.both.alternatives?.map((a) => a.value)).toEqual(["a2", "b1"]);
   });
 });

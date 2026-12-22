@@ -13,9 +13,9 @@ const str = (f: FormData, k: string) => {
   return typeof v === "string" ? v : "";
 };
 
+/** Set by Cloudflare itself. Forwarding headers aren't used: the visitor can write anything in them. */
 async function clientIp(): Promise<string> {
-  const h = await headers();
-  return (h.get("x-forwarded-for") ?? "").split(",")[0].trim() || h.get("x-real-ip") || "unknown";
+  return (await headers()).get("cf-connecting-ip")?.trim() || "unknown";
 }
 
 export async function signInAction(f: FormData) {
@@ -25,7 +25,7 @@ export async function signInAction(f: FormData) {
   if (!res.ok) {
     const msg =
       res.reason === "throttled"
-        ? "Too many tries. Wait a minute and try again."
+        ? "Too many tries. Please wait a while and try again."
         : res.reason === "setup"
           ? "This app has no owner configured yet — see the note below."
           : "That email and password don't match.";

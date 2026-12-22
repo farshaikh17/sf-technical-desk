@@ -55,9 +55,12 @@ const FIELD_LABELS = {
   scope: "Scope / lots (published)",
   publishedOn: "Published",
   deadline: "Submission deadline",
+  participationDeadline: "Deadline to ask to take part",
   clarificationDeadline: "Clarification deadline",
   budget: "Budget / estimated value",
   eligibility: "Eligibility & selection criteria (published)",
+  suitableFor: "Marked as suitable for",
+  contractPeriod: "Contract dates / length",
   requiredDocuments: "Required documents",
   submissionMethod: "Submission method",
   attachments: "Attachments",
@@ -65,7 +68,9 @@ const FIELD_LABELS = {
 
 const KEY_FIELDS = ["buyer", "summary", "publishedOn", "deadline", "budget", "eligibility", "requiredDocuments", "submissionMethod", "geography", "category"] as const;
 
-const deadlineOf = (it: NormalizedItem): Deadline | null => valueOf(it.fields.deadline as Field<Deadline>);
+const submissionOf = (it: NormalizedItem): Deadline | null => valueOf(it.fields.deadline as Field<Deadline>);
+/** The date to act by: the submission deadline or, in a two-stage procedure that hasn't set one yet, the date to ask to take part. */
+export const deadlineOf = (it: NormalizedItem): Deadline | null => submissionOf(it) ?? valueOf(it.fields.participationDeadline as Field<Deadline>);
 const budgetOf = (it: NormalizedItem): Money | null => valueOf(it.fields.budget as Field<Money>);
 
 function asList(f: Field | undefined): string[] {
@@ -74,7 +79,7 @@ function asList(f: Field | undefined): string[] {
 }
 
 function formatField(key: string, f: Field | undefined): string {
-  if (key === "deadline" || key === "clarificationDeadline") {
+  if (key === "deadline" || key === "participationDeadline" || key === "clarificationDeadline") {
     return displayValue(f, (v) => {
       const d = v as Deadline;
       if (!d.date) return d.raw;
@@ -194,6 +199,7 @@ function rankOne(it: NormalizedItem, q: TenderQuery, ctx: RankContext): MatchRes
     if (dl.daysLeft < p.minPrepDays) flags.push(`Only ${dl.label.replace(" left", "")} to prepare (you need about ${p.minPrepDays}).`);
   } else flags.push("Deadline not published or unreadable — check the original notice.");
   const d = deadlineOf(it);
+  if (d && !submissionOf(it)) flags.push("The date shown is the deadline to ask to take part; the date for the full tender isn't published yet.");
   if (d?.notes.length) flags.push(...d.notes.map((n) => `Deadline: ${n}.`));
   c.push({ key: "deadline", label: "Time to prepare", weight: 15, score: dScore, detail: dl.label });
 
@@ -223,7 +229,8 @@ function rankOne(it: NormalizedItem, q: TenderQuery, ctx: RankContext): MatchRes
 
   const agg = aggregate(c);
   if (!p.services.length) flags.push("Your company profile has no services yet, so matching uses only the search.");
-  return { ...agg, reasons, flags: [...new Set(flags)], excluded };
+  // A notice you can't bid for isn't comparable with the ones you can, so it gets no score.
+  return { ...agg, ...(excluded ? { score: null } : {}), reasons, flags: [...new Set(flags)], excluded };
 }
 
 const col = (key: keyof typeof FIELD_LABELS, inTable = false) => ({
@@ -232,6 +239,11 @@ const col = (key: keyof typeof FIELD_LABELS, inTable = false) => ({
   text: (it: NormalizedItem) => formatField(key, it.fields[key]),
   inTable,
 });
+
+const dateToActBy = {
+  ...col("deadline", true),
+  text: (it: NormalizedItem) => (!submissionOf(it) && deadlineOf(it) ? `Ask to take part by ${formatField("participationDeadline", it.fields.participationDeadline)}` : formatField("deadline", it.fields.deadline)),
+};
 
 export const tenders: ModuleDef<TenderQuery> = {
   id: "tenders",
@@ -259,19 +271,22 @@ export const tenders: ModuleDef<TenderQuery> = {
   ],
   fieldLabels: FIELD_LABELS,
   keyFields: KEY_FIELDS,
-  criticalFields: ["deadline", "clarificationDeadline", "budget", "eligibility", "requiredDocuments", "submissionMethod", "noticeStatus"],
+  criticalFields: ["deadline", "participationDeadline", "clarificationDeadline", "budget", "eligibility", "requiredDocuments", "submissionMethod", "noticeStatus"],
   columns: [
     col("buyer", true),
-    col("deadline", true),
+    dateToActBy,
     col("budget", true),
     col("geography", true),
     col("opportunityType", true),
+    col("participationDeadline"),
     col("noticeStatus"),
     col("publishedOn"),
     col("category"),
     col("reference"),
     col("submissionMethod"),
     col("eligibility"),
+    col("suitableFor"),
+    col("contractPeriod"),
     col("requiredDocuments"),
     col("summary"),
   ],
@@ -279,10 +294,12 @@ export const tenders: ModuleDef<TenderQuery> = {
     col("buyer"),
     col("noticeStatus"),
     col("deadline"),
+    col("participationDeadline"),
     col("budget"),
     col("geography"),
     col("opportunityType"),
     col("eligibility"),
+    col("contractPeriod"),
     col("requiredDocuments"),
     col("submissionMethod"),
     col("publishedOn"),
