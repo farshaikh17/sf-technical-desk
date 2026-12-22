@@ -12,6 +12,20 @@ export interface ProviderIO {
   /** Shared cache for public data (only used when the provider's terms allow storage). */
   cache: { get: (key: string, maxAgeMs: number) => Promise<unknown | null>; set: (key: string, value: unknown) => Promise<void> };
   index?: NoticeIndex;
+  /** Published contract awards read by the background sync. */
+  market?: MarketSource;
+}
+
+/** One published award to one supplier, as stored (db/schema.ts → contractAwards). */
+export type AwardRecord = import("@/db/schema").ContractAwardRow;
+
+export interface MarketSource {
+  /** Awards whose text contains any phrase (all when none), newest first. */
+  awards: (q: { phrases?: string[]; frameworksOnly?: boolean; limit?: number }) => Promise<AwardRecord[]>;
+  /** Open and planned notices for frameworks. */
+  frameworkNotices: () => Promise<{ item: NormalizedItem; planned: boolean }[]>;
+  /** What the history covers, or null when nothing has been read yet. */
+  covered: () => Promise<{ from: string; to: string } | null>;
 }
 
 /** Open notices remembered from earlier searches (only for providers whose terms allow storage). */
@@ -20,6 +34,8 @@ export interface NoticeIndex {
   open: () => Promise<NormalizedItem[]>;
   /** Remember these, and forget the ones that closed, were cancelled or moved on. */
   update: (open: NormalizedItem[], gone: string[]) => Promise<void>;
+  /** The moment up to which the background sync has read every notice, if it runs. */
+  syncedTo?: () => Promise<Date | null>;
 }
 
 export interface ProviderResult {

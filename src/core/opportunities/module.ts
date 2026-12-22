@@ -81,6 +81,11 @@ export interface ModuleDef<Q = Record<string, unknown>> {
   statuses: readonly StatusDef[];
   /** Labels for every field key, in display order. */
   fieldLabels: Record<string, string>;
+  /**
+   * Fields only some kinds of record have (e.g. contract awards for a supplier found in award notices).
+   * A record that has any of them shows just the fields it was given, not a list of irrelevant unknowns.
+   */
+  optionalFields?: readonly string[];
   /** Fields used for the evidence-completeness indicator. */
   keyFields: readonly string[];
   /** Fields that are consequential and must show original wording + source beside the value. */
@@ -94,4 +99,25 @@ export interface ModuleDef<Q = Record<string, unknown>> {
   /** One-line human summary of the query, for search history. */
   describeQuery: (query: Q) => string;
   formatField: (key: string, field: Field | undefined) => string;
+}
+
+type Shape = Pick<ModuleDef, "optionalFields" | "fieldLabels" | "keyFields">;
+
+/** Field keys that make sense for this record, in display order. */
+export function fieldsShown(def: Shape, it: Pick<NormalizedItem, "fields">): string[] {
+  const optional = def.optionalFields ?? [];
+  const special = optional.some((k) => k in it.fields);
+  return Object.keys(def.fieldLabels).filter((k) => k in it.fields || (!special && !optional.includes(k)));
+}
+
+/** The key facts to look for in this kind of record. */
+export function keyFieldsFor(def: Shape, it: Pick<NormalizedItem, "fields">): string[] {
+  const optional = def.optionalFields ?? [];
+  return optional.some((k) => k in it.fields) ? fieldsShown(def, it) : [...def.keyFields];
+}
+
+/** The columns that at least one of these records has something to say about. */
+export function columnsFor<C extends Column>(def: Shape, columns: C[], items: Pick<NormalizedItem, "fields">[]): C[] {
+  const shown = new Set(items.flatMap((it) => fieldsShown(def, it)));
+  return columns.filter((c) => !(c.key in def.fieldLabels) || shown.has(c.key));
 }

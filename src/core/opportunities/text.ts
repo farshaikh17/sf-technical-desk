@@ -30,6 +30,12 @@ export function phrases(s: string | string[] | null | undefined): string[] {
   return [...new Set(list.map((p) => p.trim()).filter(Boolean))];
 }
 
+/** The word stems of a phrase, lower-case, for a first rough text search in the database. */
+export function searchStems(phrase: string): string[] {
+  const ws = wantedTokens(phrase).map((w) => stem(w).toLowerCase());
+  return ws.length ? ws : [phrase.trim().toLowerCase()].filter(Boolean);
+}
+
 /** Which of the phrases appear in the text (every word of a phrase must appear, by stem). */
 export function matchedPhrases(text: string, wanted: string[]): string[] {
   const have = new Set(tokens(text).map(stem));

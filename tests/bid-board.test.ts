@@ -207,7 +207,7 @@ describe("memory of open live notices", () => {
       later,
     );
     expect(refs(second)).toEqual(["a2-2026", "c-2026", "d-2026"]);
-    expect(second.coverage).toMatch(/Added 1 still-open notice found by earlier searches/);
+    expect(second.coverage).toMatch(/Added 1 still-open notice read earlier/);
     const a = second.items.find((i) => i.fields.reference.value === "a2-2026")!;
     expect(a.title).toBe("Drainage works a");
     expect(a.fields.budget.state).toBe("known");

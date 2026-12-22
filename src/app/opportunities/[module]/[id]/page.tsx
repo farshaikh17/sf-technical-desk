@@ -10,6 +10,7 @@ import { fmtWhen } from "@/components/format";
 import { checkDeadline, fmtDate } from "@/core/opportunities/dates";
 import { deadlineOf } from "@/core/opportunities/modules/tenders";
 import { completeness, sourcesOf, valueOf } from "@/core/opportunities/fields";
+import { fieldsShown, keyFieldsFor } from "@/core/opportunities/module";
 import { moduleDef } from "@/core/opportunities/modules";
 import { suggestedAngle, sponsorQuery } from "@/core/opportunities/modules/sponsors";
 import { EVIDENCE_LABELS, isModuleId, type MatchResult } from "@/core/opportunities/types";
@@ -56,13 +57,13 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
   const isManual = row.provider === "manual-intake";
   const back = `/opportunities/${module}/${id}${searchId ? `?search=${searchId}` : ""}`;
   const providers = row.provider.split("+").map((p) => providerInfo(p));
-  const comp = completeness(it.fields, def.keyFields);
+  const comp = completeness(it.fields, keyFieldsFor(def, it));
   const ai = aiEnrichmentStatus();
   const enr = row.enrichment as { summary?: string; keyPoints?: string[]; caveats?: string[]; model?: string; generatedAt?: string } | null;
   const deadline = module === "tenders" ? deadlineOf(it) : null;
   const toTakePart = !!deadline && valueOf(it.fields.deadline) === null;
   const dl = module === "tenders" ? checkDeadline(deadline) : null;
-  const angle = module === "sponsors" && search ? suggestedAngle(it, sponsorQuery.parse(search.query)) : null;
+  const angle = module === "sponsors" && search && !it.fields.frameworkStage ? suggestedAngle(it, sponsorQuery.parse(search.query)) : null;
   const statusOptions = [{ value: "", label: "Not saved" }, ...def.statuses.map((s) => ({ value: s.id, label: s.label }))];
 
   return (
@@ -190,7 +191,7 @@ export default async function DetailPage({ params, searchParams }: { params: Pro
               {t("detail.evidenceHelp")} Fields marked <span style={{ color: "var(--accent)" }}>●</span> are consequential: their original wording is kept next to any normalised value.
             </p>
             <dl className="op-fields">
-              {Object.keys(def.fieldLabels).map((k) => (
+              {fieldsShown(def, it).map((k) => (
                 <FieldRow key={k} def={def} k={k} field={it.fields[k]} />
               ))}
             </dl>

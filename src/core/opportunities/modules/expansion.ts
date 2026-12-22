@@ -57,16 +57,20 @@ const FIELD_LABELS = {
   population: "Population",
   populationGrowth: "Population change",
   medianIncome: "Median household income",
+  medianPay: "Median full-time pay (residents)",
   shareFamilies: "Households with children",
   shareAge25to44: "Residents aged 25–44",
   shareStudents: "Students",
   shareOver65: "Residents aged 65+",
   businessDensity: "Business density",
   competitors: "Competitors (same category)",
+  designFirms: "Architecture and engineering practices",
   commercialVacancy: "Commercial vacancy rate",
 } as const;
 
 export const METRIC_KEYS = ["population", "populationGrowth", "medianIncome", "shareFamilies", "shareAge25to44", "shareStudents", "shareOver65", "businessDensity", "competitors", "commercialVacancy"] as const;
+
+const PUBLISHED_ONLY = ["medianPay", "designFirms"] as const;
 
 /** Facts this product does not estimate. Shown as research gaps on every area. */
 export const NOT_AVAILABLE = ["Foot traffic", "Rental costs", "Customer demand", "Revenue forecast", "Market size"] as const;
@@ -131,17 +135,21 @@ function rankAll(items: NormalizedItem[], q: ExpansionQuery, _ctx: RankContext):
   const profileMetric = PROFILE_METRIC[q.customerProfile];
   const existing = existingCentre(items, q);
 
+  // Pay is what UK districts publish; household income where a source has it. Never mixed in one comparison.
+  const payOnly = !items.some((it) => num(it, "medianIncome") !== null) && items.some((it) => num(it, "medianPay") !== null);
+  const income = payOnly ? "medianPay" : "medianIncome";
+
   const competitionUsable = (it: NormalizedItem) => it.fields.competitors?.state === "known" && it.fields.competitors.meta?.completeness === "complete";
   const criteria: Criterion[] = [
     { key: "population", label: "Population", weight: w("wPopulation"), direction: "higher", values: items.map((it) => num(it, "population")), describe: (v) => v.toLocaleString("en-GB") },
     { key: "growth", label: "Population change", weight: w("wGrowth"), direction: "higher", values: items.map((it) => num(it, "populationGrowth")), describe: (v) => `${v}%` },
-    { key: "income", label: "Median household income", weight: w("wIncome"), direction: "higher", values: items.map((it) => num(it, "medianIncome")), describe: (v) => v.toLocaleString("en-GB") },
+    { key: "income", label: FIELD_LABELS[income], weight: w("wIncome"), direction: "higher", values: items.map((it) => num(it, income)), describe: (v) => v.toLocaleString("en-GB") },
     {
       key: "customer",
       label: profileMetric ? `Customer profile: ${FIELD_LABELS[profileMetric]}` : "Customer profile",
       weight: profileMetric ? w("wCustomer") : 0,
       direction: "higher",
-      values: items.map((it) => (profileMetric ? num(it, profileMetric) : null)),
+      values: items.map((it) => (profileMetric ? num(it, profileMetric === "medianIncome" ? income : profileMetric) : null)),
       describe: (v) => (profileMetric === "medianIncome" ? v.toLocaleString("en-GB") : `${v}%`),
     },
     {
@@ -214,7 +222,7 @@ function rankAll(items: NormalizedItem[], q: ExpansionQuery, _ctx: RankContext):
     if (comp?.state === "unknown") flags.push("No competitor count available for this category.");
     for (const k of METRIC_KEYS) if (it.fields[k]?.state === "conflict") flags.push(`${FIELD_LABELS[k]}: sources disagree — see evidence.`);
     const gaps = [
-      ...METRIC_KEYS.filter((k) => !it.fields[k] || it.fields[k].state === "unknown").map((k) => `${FIELD_LABELS[k]} not available for this area`),
+      ...METRIC_KEYS.filter((k) => !(k === "medianIncome" && payOnly)).filter((k) => !it.fields[k] || it.fields[k].state === "unknown").map((k) => `${FIELD_LABELS[k]} not available for this area`),
       ...NOT_AVAILABLE.map((n) => `${n}: not estimated (no suitable source)`),
     ];
     return { ...agg, reasons: strengths, tradeoffs, flags, gaps };
@@ -252,12 +260,29 @@ export const expansion: ModuleDef<ExpansionQuery> = {
     { id: "ruled_out", label: "Ruled out", tone: "neutral" },
   ],
   fieldLabels: FIELD_LABELS,
+  optionalFields: PUBLISHED_ONLY,
   keyFields: METRIC_KEYS,
   criticalFields: METRIC_KEYS,
-  columns: [col("region"), col("granularity"), col("population", true), col("populationGrowth", true), col("medianIncome", true), col("competitors", true), col("businessDensity", true), col("shareFamilies"), col("shareAge25to44"), col("shareStudents"), col("shareOver65"), col("commercialVacancy"), col("location")],
-  compareRows: [col("granularity"), col("population"), col("populationGrowth"), col("medianIncome"), col("shareFamilies"), col("shareAge25to44"), col("shareStudents"), col("shareOver65"), col("businessDensity"), col("competitors"), col("commercialVacancy")],
+  columns: [col("region"), col("granularity"), col("population", true), col("populationGrowth", true), col("medianIncome", true), col("medianPay", true), col("competitors", true), col("businessDensity", true), col("shareFamilies"), col("shareAge25to44"), col("shareStudents"), col("shareOver65"), col("commercialVacancy"), col("location")],
+  compareRows: [col("granularity"), col("population"), col("populationGrowth"), col("medianIncome"), col("medianPay"), col("shareFamilies"), col("shareAge25to44"), col("shareStudents"), col("shareOver65"), col("businessDensity"), col("competitors"), col("designFirms"), col("commercialVacancy")],
   rank: rankAll,
-  keep: (it, q) => !q.region || includesCi(valueOf(it.fields.region) as string, q.region) || includesCi(q.region, (valueOf(it.fields.region) as string) ?? "\u0000"),
+  keep: (it, q) => !q.region || includesCi(it.title, q.region) || includesCi(valueOf(it.fields.region) as string, q.region) || includesCi(q.region, (valueOf(it.fields.region) as string) ?? "\u0000"),
   describeQuery: (q) => [q.category, q.region, q.customerProfile !== "general" && q.customerProfile.replace("_", " ")].filter(Boolean).join(" · ") || "All candidate areas",
   formatField,
+};
+
+/** The same module asking what a contractor weighs up when choosing where to work. */
+export const engineeringAreas: ModuleDef<ExpansionQuery> = {
+  ...expansion,
+  filters: [
+    { name: "region", label: "Region, nation or district", type: "text", group: "Where", placeholder: "e.g. Yorkshire, Wales, Leeds", hint: "Leave blank to compare every UK district." },
+    { name: "existingArea", label: "Your base (optional)", type: "text", group: "Where", placeholder: "A district name, or lat,lng" },
+    { name: "wPopulation", label: "Population", type: "range", group: "What matters (0 = ignore)", min: 0, max: 5, step: 1 },
+    { name: "wGrowth", label: "Population growth", type: "range", group: "What matters (0 = ignore)", min: 0, max: 5, step: 1 },
+    { name: "wIncome", label: "Local pay", type: "range", group: "What matters (0 = ignore)", min: 0, max: 5, step: 1 },
+    { name: "wCompetition", label: "Fewer construction firms", type: "range", group: "What matters (0 = ignore)", min: 0, max: 5, step: 1 },
+    { name: "wDensity", label: "Business density", type: "range", group: "What matters (0 = ignore)", min: 0, max: 5, step: 1 },
+    { name: "wDistance", label: "Distance from your base", type: "range", group: "What matters (0 = ignore)", min: 0, max: 5, step: 1, hint: "Further away scores higher." },
+  ],
+  describeQuery: (q) => [q.region, q.existingArea && `from ${q.existingArea}`].filter(Boolean).join(" · ") || "All areas",
 };

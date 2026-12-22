@@ -4,6 +4,7 @@ import { copyFor } from "@/brand/copy";
 import { ExtLink, EmptyState, ModeChip, StatusChip } from "@/components/opportunities/ui";
 import { BackLink, type SearchParams } from "@/components/ui";
 import { completeness } from "@/core/opportunities/fields";
+import { columnsFor, keyFieldsFor } from "@/core/opportunities/module";
 import { moduleDef } from "@/core/opportunities/modules";
 import { isModuleId, type MatchResult } from "@/core/opportunities/types";
 import { getItems, toNormalized } from "@/services/opportunities/items";
@@ -74,10 +75,10 @@ export default async function ComparePage({ params, searchParams }: { params: Pr
                 <tr>
                   <th scope="row">Evidence completeness</th>
                   {rows.map((r) => (
-                    <td key={r.id}>{Math.round(completeness(toNormalized(r).fields, def.keyFields).ratio * 100)}%</td>
+                    <td key={r.id}>{Math.round(completeness(toNormalized(r).fields, keyFieldsFor(def, toNormalized(r))).ratio * 100)}%</td>
                   ))}
                 </tr>
-                {def.compareRows.map((c) => (
+                {columnsFor(def, def.compareRows, rows.map(toNormalized)).map((c) => (
                   <tr key={c.key}>
                     <th scope="row">{c.label}</th>
                     {rows.map((r) => {

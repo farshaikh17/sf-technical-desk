@@ -10,7 +10,7 @@ import type { NormalizedItem } from "@/core/opportunities/types";
 import type { Provider } from "../types";
 import { DEMO_NOTE, daysFrom, evidenceMaker, isoDay, simulateFailure } from "./common";
 
-interface DemoSupplier {
+export interface DemoSupplier {
   slug: string;
   name: string;
   city: string;
@@ -215,7 +215,7 @@ function suppliers(): DemoSupplier[] {
   ];
 }
 
-function normalize(s: DemoSupplier, providerId: string, base: string, now: Date, sourceLabel: string): NormalizedItem {
+export function normalize(s: DemoSupplier, providerId: string, base: string, now: Date, sourceLabel: string): NormalizedItem {
   const ev = evidenceMaker(providerId, now);
   const site = `https://${s.slug}.example`;
   const page = `${base}/supplier/${s.slug}`;

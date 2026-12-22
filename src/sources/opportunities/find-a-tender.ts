@@ -17,7 +17,9 @@
  *  - A contracting process is kept only if its newest release in the window is a tender, tender
  *    update or cancellation — so a process that has moved on to award/contract isn't shown as open.
  *    Its tender releases in the window are read together: an update often repeats only what changed.
- *  - Open notices found by any search are remembered until they close (services/opportunities/
+ *  - When the background sync (services/opportunities/sync.ts) has read further than that, a search
+ *    only reads what was updated since.
+ *  - Open notices found by the sync or any search are remembered until they close (services/opportunities/
  *    tender-index.ts), so coverage grows beyond the window with use. A tender published before the
  *    first search and not updated since is still NOT seen. Notices published only
  *    on Contracts Finder or devolved portals, and private-sector RFPs, are not included. (Procurement
@@ -29,14 +31,15 @@ import { parseDeadline } from "@/core/opportunities/dates";
 import { itemKey, mergeOlder } from "@/core/opportunities/dedup";
 import { fromSource, known, unknown } from "@/core/opportunities/fields";
 import type { Money } from "@/core/opportunities/money";
+import { postcodeRegion } from "@/core/opportunities/uk-regions";
 import type { TenderQuery } from "@/core/opportunities/modules/tenders";
 import type { Evidence, Link, NormalizedItem } from "@/core/opportunities/types";
 import { ProviderError, type Provider } from "./types";
 
-const HOST = "www.find-tender.service.gov.uk";
-const BASE = `https://${HOST}/api/1.0/ocdsReleasePackages`;
-const PAGE_SIZE = 100;
-const ID = "find-a-tender";
+export const HOST = "www.find-tender.service.gov.uk";
+export const BASE = `https://${HOST}/api/1.0/ocdsReleasePackages`;
+export const PAGE_SIZE = 100;
+export const ID = "find-a-tender";
 
 const envInt = (name: string, d: number, lo: number, hi: number) => {
   const n = Math.round(Number(process.env[name]));
@@ -57,10 +60,18 @@ export function coverageStatement(): string {
   return `Find a Tender (UK public sector: Procurement Act 2023 notices, including those marked below threshold, plus older-regime notices still being updated). Each live search reads notices updated in the last ${lookbackDays()} day${lookbackDays() === 1 ? "" : "s"} (newest first, at most ${(maxPages() * PAGE_SIZE).toLocaleString("en-GB")} releases), adds still-open notices found by earlier searches, and filters them here. Tenders no search has read, notices published only on Contracts Finder or devolved portals (e.g. Public Contracts Scotland, Sell2Wales, eTendersNI), private-sector RFPs and other countries are not included.`;
 }
 
-const TENDER_TAGS = new Set(["tender", "tenderUpdate", "tenderAmendment", "tenderCancellation"]);
+export const TENDER_TAGS = new Set(["tender", "tenderUpdate", "tenderAmendment", "tenderCancellation"]);
+
+/** Which service a release came from: the same data standard, different addresses. */
+export interface ReleaseSource {
+  id: string;
+  name: string;
+  noticeUrl: (r: ReleaseT) => string;
+}
+const FTS: ReleaseSource = { id: ID, name: "Find a Tender", noticeUrl: (r) => `https://${HOST}/Notice/${encodeURIComponent(r.id)}` };
 
 /** UK NUTS level-1 codes → region names (deterministic lookup, so "Scotland" finds UKM… notices). */
-const NUTS1: Record<string, string> = {
+export const NUTS1: Record<string, string> = {
   UKC: "North East England",
   UKD: "North West England",
   UKE: "Yorkshire and the Humber",
@@ -75,13 +86,13 @@ const NUTS1: Record<string, string> = {
   UKN: "Northern Ireland",
 };
 
-const region = (code: string | undefined | null) => {
+export const region = (code: string | undefined | null) => {
   if (!code) return null;
   const name = NUTS1[code.slice(0, 3).toUpperCase()];
   return name ? `${code} (${name})` : code === "UK" ? "United Kingdom" : code;
 };
 
-const Value = z.object({ amount: z.number().nullish(), amountGross: z.number().nullish(), currency: z.string().nullish() }).partial();
+export const Value = z.object({ amount: z.number().nullish(), amountGross: z.number().nullish(), currency: z.string().nullish() }).partial();
 const Selection = z
   .object({
     description: z.string().nullish(),
@@ -99,7 +110,7 @@ const Lot = z
     suitability: z.object({ sme: z.boolean().nullish(), vcse: z.boolean().nullish() }).partial().nullish(),
   })
   .partial();
-const Release = z
+export const Release = z
   .object({
     ocid: z.string(),
     id: z.string(),
@@ -125,12 +136,16 @@ const Release = z
         mainProcurementCategory: z.string().nullish(),
         procurementMethodDetails: z.string().nullish(),
         classification: z.object({ id: z.string().nullish(), description: z.string().nullish() }).partial().nullish(),
+        additionalClassifications: z.array(z.object({ description: z.string().nullish() }).partial()).nullish(),
+        techniques: z.object({ hasFrameworkAgreement: z.boolean().nullish() }).partial().nullish(),
+        communication: z.object({ futureNoticeDate: z.string().nullish() }).partial().nullish(),
+        suitability: z.object({ sme: z.boolean().nullish(), vcse: z.boolean().nullish() }).partial().nullish(),
         items: z
           .array(
             z
               .object({
                 additionalClassifications: z.array(z.object({ description: z.string().nullish() }).partial()).nullish(),
-                deliveryAddresses: z.array(z.object({ region: z.string().nullish() }).partial()).nullish(),
+                deliveryAddresses: z.array(z.object({ region: z.string().nullish(), postalCode: z.string().nullish(), countryName: z.string().nullish() }).partial()).nullish(),
               })
               .partial(),
           )
@@ -153,16 +168,16 @@ const Release = z
       .default({}),
   })
   .passthrough();
-type ReleaseT = z.infer<typeof Release>;
+export type ReleaseT = z.infer<typeof Release>;
 
-const Package = z.object({ releases: z.array(z.unknown()), links: z.object({ next: z.string().nullish() }).partial().nullish() }).passthrough();
+export const Package = z.object({ releases: z.array(z.unknown()), links: z.object({ next: z.string().nullish() }).partial().nullish() }).passthrough();
 
-const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.map((x) => x?.trim()).filter((x): x is string => !!x))];
+export const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.map((x) => x?.trim()).filter((x): x is string => !!x))];
 
 type ValueT = z.infer<typeof Value>;
 
 /** Published amounts, before VAT where the notice gives both. 0 or less is a placeholder, not a budget. */
-function moneyOf(v: ValueT | null | undefined): { money: Money; vat: string } | null {
+export function moneyOf(v: ValueT | null | undefined): { money: Money; vat: string } | null {
   const net = typeof v?.amount === "number" && v.amount > 0 ? v.amount : null;
   const gross = typeof v?.amountGross === "number" && v.amountGross > 0 ? v.amountGross : null;
   const n = net ?? gross;
@@ -196,17 +211,17 @@ const byLot = (lots: z.infer<typeof Lot>[], of: (l: z.infer<typeof Lot>) => stri
 };
 
 /** One contracting process from its tender releases, newest first: what the newest leaves out comes from the ones before it. */
-export function normalizeProcess(releases: ReleaseT[], now: Date): NormalizedItem {
-  return releases.slice(1).reduce((it, r) => mergeOlder(it, normalizeRelease(r, now)), normalizeRelease(releases[0], now));
+export function normalizeProcess(releases: ReleaseT[], now: Date, source: ReleaseSource = FTS): NormalizedItem {
+  return releases.slice(1).reduce((it, r) => mergeOlder(it, normalizeRelease(r, now, source)), normalizeRelease(releases[0], now, source));
 }
 
-export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
+export function normalizeRelease(r: ReleaseT, now: Date, source: ReleaseSource = FTS): NormalizedItem {
   const t = r.tender ?? {};
-  const noticeUrl = `https://${HOST}/Notice/${encodeURIComponent(r.id)}`;
+  const noticeUrl = source.noticeUrl(r);
   const publishedAt = r.date ?? null;
   const ev = (quote: string | null, label = "Notice data (OCDS)"): Evidence => ({
     kind: "published",
-    provider: ID,
+    provider: source.id,
     sourceUrl: noticeUrl,
     retrievedAt: now.toISOString(),
     publishedAt,
@@ -215,13 +230,16 @@ export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
   });
   const buyerParty = r.parties?.find((p) => p.roles?.includes("buyer"));
   const buyer = r.buyer?.name ?? buyerParty?.name ?? null;
+  // "Everywhere" is published as a list of countries and continents: keep only the United Kingdom from it.
+  const country = (d: { countryName?: string | null }, all: { countryName?: string | null }[]) =>
+    all.some((x) => /rest of the world/i.test(x.countryName ?? "")) && !/united kingdom/i.test(d.countryName ?? "") ? null : d.countryName;
   const geography = uniq([
     region(buyerParty?.address?.region),
     buyerParty?.address?.locality,
     buyerParty?.address?.countryName,
-    ...(t.items ?? []).flatMap((i) => (i.deliveryAddresses ?? []).map((d) => region(d.region))),
+    ...(t.items ?? []).flatMap((i) => (i.deliveryAddresses ?? []).flatMap((d, _, all) => [region(d.region), postcodeRegion(d.postalCode), d.region ? null : country(d, all)])),
   ]);
-  const categories = uniq([t.classification?.description, ...(t.items ?? []).flatMap((i) => (i.additionalClassifications ?? []).map((c) => c.description))]);
+  const categories = uniq([t.classification?.description, ...(t.additionalClassifications ?? []).map((c) => c.description), ...(t.items ?? []).flatMap((i) => (i.additionalClassifications ?? []).map((c) => c.description))]);
   const deadlineRaw = t.tenderPeriod?.endDate ?? null;
   const deadline = parseDeadline(deadlineRaw);
   const clarRaw = t.enquiryPeriod?.endDate ?? null;
@@ -233,7 +251,7 @@ export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
   const value = moneyOf(t.value) ?? (lots.length === 1 ? moneyOf(lots[0].value) : null);
   const zeroValue = !value && [t.value?.amount, t.value?.amountGross].some((n) => typeof n === "number" && n <= 0);
   const eligibility = uniq([t.eligibilityCriteria, ...criteriaOf(t.selectionCriteria), ...byLot(lots, (l) => criteriaOf(l.selectionCriteria))]);
-  const suitable = byLot(lots, (l) => {
+  const suitable = byLot(lots.length ? lots : [{ suitability: t.suitability }], (l) => {
     const who = [l.suitability?.sme && "Small and medium-sized enterprises", l.suitability?.vcse && "Voluntary, community and social enterprises"].filter(Boolean);
     return who.length ? [who.join("; ")] : [];
   });
@@ -251,14 +269,14 @@ export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
   ).join("\n\n");
   const submission = uniq([...(t.submissionMethod ?? []).map((s) => s.replace(/([a-z])([A-Z])/g, "$1 $2")), t.submissionMethodDetails]).join(" — ");
   const links: Link[] = [
-    { label: "Original notice on Find a Tender", url: noticeUrl, kind: "notice" },
+    { label: `Original notice on ${source.name}`, url: noticeUrl, kind: "notice" },
     ...docs.map((d) => ({ label: d.title ?? d.documentType ?? "Document", url: d.url!, kind: "attachment" as const })),
     ...(t.submissionMethodDetails && /^https?:\/\//i.test(t.submissionMethodDetails) ? [{ label: "Submission portal", url: t.submissionMethodDetails, kind: "submission" as const }] : []),
   ];
   return {
     module: "tenders",
     key: itemKey("tenders", { id: r.ocid }),
-    provider: ID,
+    provider: source.id,
     mode: "live",
     title: t.title ?? "(untitled notice)",
     subtitle: buyer,
@@ -269,9 +287,10 @@ export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
     fields: {
       buyer: fromSource(buyer, ev(buyer)),
       reference: known(r.id, ev(r.id)),
-      noticeStatus: fromSource(status, ev(statusQuote), statusQuote, `As listed by Find a Tender on ${now.toISOString().slice(0, 10)}`),
+      noticeStatus: fromSource(status, ev(statusQuote), statusQuote, `As listed by ${source.name} on ${now.toISOString().slice(0, 10)}`),
       opportunityType: fromSource(t.mainProcurementCategory, ev(t.mainProcurementCategory ?? null)),
       procedure: fromSource(t.procurementMethodDetails, ev(t.procurementMethodDetails ?? null)),
+      framework: t.techniques?.hasFrameworkAgreement ? known("Yes: suppliers are appointed to a framework, then receive or compete for orders", ev("hasFrameworkAgreement: true")) : unknown("Not marked as a framework"),
       category: fromSource(categories, ev(categories.join(", "))),
       geography: fromSource(geography, ev(geography.join(", "), "Notice data (OCDS) — NUTS codes with region names added")),
       summary: fromSource(t.description, ev(t.description ?? null)),
@@ -296,14 +315,14 @@ export function normalizeRelease(r: ReleaseT, now: Date): NormalizedItem {
 }
 
 /** Start of the update window, in whole hours (keeps the cache key stable within an hour). */
-function windowStart(now: Date): string {
-  const from = new Date(now.getTime() - lookbackDays() * 86_400_000);
+function windowStart(now: Date, synced: Date | null): string {
+  const from = new Date(Math.max(now.getTime() - lookbackDays() * 86_400_000, synced?.getTime() ?? 0));
   from.setUTCMinutes(0, 0, 0);
   return from.toISOString().slice(0, 19);
 }
 
-function firstUrl(now: Date): string {
-  const p = new URLSearchParams({ limit: String(PAGE_SIZE), updatedFrom: windowStart(now) });
+function firstUrl(from: string): string {
+  const p = new URLSearchParams({ limit: String(PAGE_SIZE), updatedFrom: from });
   return `${BASE}?${p}`;
 }
 
@@ -327,7 +346,10 @@ export const findATender: Provider<TenderQuery> = {
     const warnings: string[] = [];
     // Every release read, per contracting process.
     const processes = new Map<string, ReleaseT[]>();
-    let url: string | undefined = firstUrl(io.now);
+    // Notices already read in the background don't need reading again.
+    const synced = io.index?.syncedTo ? await io.index.syncedTo() : null;
+    const since = windowStart(io.now, synced);
+    let url: string | undefined = firstUrl(since);
     let pages = 0;
     let read = 0;
     let invalid = 0;
@@ -372,7 +394,7 @@ export const findATender: Provider<TenderQuery> = {
         `Stopped after ${read.toLocaleString("en-GB")} releases (${pages} pages, the per-search limit) — older notices in the ${lookbackDays()}-day window weren't read, so results are incomplete.`,
       );
     if (invalid) warnings.push(`${invalid} release${invalid > 1 ? "s" : ""} had an unexpected format and were skipped.`);
-    const coverage = `Read ${read.toLocaleString("en-GB")} releases updated since ${windowStart(io.now).replace("T", " ").slice(0, 16)} UTC${capped ? " (stopped at the page limit)" : " (the whole window)"}; ${tenders.length} were open-stage tender notices, ${movedOn} processes were at another stage (planning, award or contract) and were left out.`;
+    const coverage = `Read ${read.toLocaleString("en-GB")} releases updated since ${since.replace("T", " ").slice(0, 16)} UTC${capped ? " (stopped at the page limit)" : " (the whole window)"}; ${tenders.length} were open-stage tender notices, ${movedOn} processes were at another stage (planning, award or contract) and were left out.`;
     const fresh = tenders.map((rs) => normalizeProcess(rs, io.now));
     if (!io.index) return { items: fresh, warnings, cached: allCached, coverage };
 
@@ -392,7 +414,7 @@ export const findATender: Provider<TenderQuery> = {
       items: [...items, ...earlier],
       warnings,
       cached: allCached,
-      coverage: `${coverage} ${earlier.length ? `Added ${earlier.length.toLocaleString("en-GB")} still-open notice${earlier.length === 1 ? "" : "s"} found by earlier searches (as they stood when last read).` : "No earlier notices to add yet: coverage grows as you search."}`,
+      coverage: `${coverage} ${earlier.length ? `Added ${earlier.length.toLocaleString("en-GB")} still-open notice${earlier.length === 1 ? "" : "s"} read earlier (as they stood when last read).` : "No earlier notices to add yet: coverage grows as you search."}`,
     };
   },
 };

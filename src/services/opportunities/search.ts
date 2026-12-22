@@ -25,6 +25,7 @@ import { actorLabel } from "@/core/types";
 import type { Ctx } from "../context";
 import { logHistory } from "../history";
 import { pruneCache, readCache, writeCache } from "../source-cache";
+import { marketSource } from "./market";
 import { getProfile } from "./profile";
 import { tenderIndex } from "./tender-index";
 import { dayBucket, LIMITS, minuteBucket, reserve, UsageLimitError } from "./usage";
@@ -140,6 +141,7 @@ export async function runSearch(ctx: Ctx, module: ModuleId, raw: Raw, deps: Sear
         },
         // Storing notices needs the same permission from the source's terms as caching pages.
         ...(mode === "live" && module === "tenders" && p.cacheTtlMs ? { index: tenderIndex(ctx.db, p.id, now) } : {}),
+        ...(mode === "live" ? { market: marketSource(ctx.db) } : {}),
       };
       try {
         const res = await withTimeout(p.search(query, io), deps.providerTimeoutMs ?? 45_000, p.name);
@@ -167,7 +169,7 @@ export async function runSearch(ctx: Ctx, module: ModuleId, raw: Raw, deps: Sear
   const matches = def.rank(items, query, rankCtx);
   const all = items.map((item, i) => ({ item, match: matches[i] })).sort(byScore);
   const ranked = all.slice(0, MAX_RESULTS);
-  if (all.length > ranked.length) warnings.push(`${all.length.toLocaleString("en-GB")} notices matched; the best ${MAX_RESULTS} are shown. Add keywords or filters to narrow it down.`);
+  if (all.length > ranked.length) warnings.push(`${all.length.toLocaleString("en-GB")} records matched; the best ${MAX_RESULTS} are shown. Add keywords or filters to narrow it down.`);
 
   const ids = await storeItems(ctx, ranked, searchId);
   if (mode === "live") await pruneCache(ctx.db).catch(() => {});
@@ -212,7 +214,7 @@ async function withStored(ctx: Ctx, module: ModuleId, mode: DataMode, items: Nor
 }
 
 /** Upsert items by (workspace, module, mode, dedup key); keeps the user's saved state, status and notes. */
-async function storeItems(ctx: Ctx, ranked: { item: NormalizedItem; match: MatchResult }[], searchId: string): Promise<Map<string, string>> {
+async function storeItems(ctx: Ctx, ranked: { item: NormalizedItem; match: MatchResult }[], searchId: string | null): Promise<Map<string, string>> {
   const ids = new Map<string, string>();
   const nowIso = new Date().toISOString();
   const values = ranked.map(({ item, match }) => ({
@@ -257,6 +259,13 @@ async function storeItems(ctx: Ctx, ranked: { item: NormalizedItem; match: Match
     for (const r of rows) ids.set(r.dedupKey, r.id);
   }
   return ids;
+}
+
+/** Keep one public record in this workspace (e.g. a notice opened from a watch) and return its id. */
+export async function keepItem(ctx: Ctx, item: NormalizedItem, match: MatchResult): Promise<string> {
+  assertCan(ctx.actor, "record.write");
+  const [full] = await withStored(ctx, item.module, item.mode, [item]);
+  return (await storeItems(ctx, [{ item: full, match }], null)).get(item.key)!;
 }
 
 export async function getSearch(ctx: Ctx, id: string): Promise<OppSearchRow | null> {
